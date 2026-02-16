@@ -139,6 +139,110 @@ export const TABLES: TableDefinition[] = [
       },
     ],
   },
+  {
+    schema_name: "main",
+    table_name: "sponsors",
+    table_description: "Sponsors extracted from event sponsor portal pages",
+    columns: [
+      {
+        name: "id",
+        type: "INTEGER",
+        nullable: false,
+        description: "Sponsor identifier",
+      },
+      {
+        name: "event_id",
+        type: "INTEGER",
+        nullable: false,
+        description: "Associated event ID",
+      },
+      {
+        name: "name",
+        type: "VARCHAR",
+        nullable: false,
+        description: "Sponsor name",
+      },
+      {
+        name: "logo_url",
+        type: "VARCHAR",
+        nullable: true,
+        description: "Sponsor logo URL",
+      },
+      {
+        name: "tier",
+        type: "VARCHAR",
+        nullable: true,
+        description: "Sponsorship tier (Gold, Silver, Bronze, etc.)",
+      },
+      {
+        name: "website_url",
+        type: "VARCHAR",
+        nullable: true,
+        description: "Sponsor website URL",
+      },
+      {
+        name: "changed",
+        type: "BOOLEAN",
+        nullable: false,
+        description: "Whether sponsor data changed on last scrape",
+      },
+      {
+        name: "created_at",
+        type: "TIMESTAMP",
+        nullable: false,
+        description: "First seen timestamp",
+      },
+      {
+        name: "updated_at",
+        type: "TIMESTAMP",
+        nullable: false,
+        description: "Last updated timestamp",
+      },
+    ],
+  },
+  {
+    schema_name: "main",
+    table_name: "scrape_logs",
+    table_description: "Logs of sponsor scraping activity",
+    columns: [
+      {
+        name: "id",
+        type: "INTEGER",
+        nullable: false,
+        description: "Log entry identifier",
+      },
+      {
+        name: "event_id",
+        type: "INTEGER",
+        nullable: false,
+        description: "Associated event ID",
+      },
+      {
+        name: "scraped_at",
+        type: "TIMESTAMP",
+        nullable: false,
+        description: "When the scrape occurred",
+      },
+      {
+        name: "changes_detected",
+        type: "BOOLEAN",
+        nullable: false,
+        description: "Whether any changes were found",
+      },
+      {
+        name: "summary",
+        type: "TEXT",
+        nullable: false,
+        description: "Human-readable summary of changes",
+      },
+      {
+        name: "sponsors_found",
+        type: "INTEGER",
+        nullable: true,
+        description: "Number of sponsors found during scrape",
+      },
+    ],
+  },
 ];
 
 /**
@@ -384,6 +488,16 @@ export async function executeSQL<T = Record<string, unknown>>(
 }
 
 /**
+ * Format a row value for SQL
+ */
+function formatSQLValue(val: SQLPrimitive): string {
+  if (val === null || val === undefined) return 'NULL';
+  if (typeof val === 'string') return `'${val.replace(/'/g, "''")}'`;
+  if (val instanceof Date) return `'${val.toISOString()}'`;
+  return String(val);
+}
+
+/**
  * Insert data into a KDL table
  */
 export async function insertIntoKDL(
@@ -393,27 +507,91 @@ export async function insertIntoKDL(
   schemaName: string = 'main'
 ): Promise<boolean> {
   if (data.length === 0) return true;
-  try {
-    const kaman = getKamanClient(token);
+  const baseUrl = process.env.KAMAN_API_URL || 'https://kaman.in';
+  console.log(`[KDL] insertIntoKDL: ${data.length} row(s) into ${schemaName}.${tableName} | lakehouse=${KDL_LAKEHOUSE} | baseUrl=${baseUrl} | token=${token ? token.substring(0, 8) + '...' : 'none'}`);
 
-    // Generate INSERT SQL for each row
-    for (const row of data) {
-      const columns = Object.keys(row);
-      const values = columns.map((col) => {
-        const val = row[col];
-        if (val === null || val === undefined) return 'NULL';
-        if (typeof val === 'string') return `'${val.replace(/'/g, "''")}'`;
-        if (val instanceof Date) return `'${val.toISOString()}'`;
-        return String(val);
-      });
+  let successCount = 0;
+  const kaman = getKamanClient(token);
 
-      const sql = `INSERT INTO "${schemaName}"."${tableName}" ("${columns.join('", "')}") VALUES (${values.join(', ')})`;
+  for (let i = 0; i < data.length; i++) {
+    const row = data[i];
+    const columns = Object.keys(row);
+    const values = columns.map((col) => formatSQLValue(row[col]));
+    const sql = `INSERT INTO "${schemaName}"."${tableName}" ("${columns.join('", "')}") VALUES (${values.join(', ')})`;
+
+    try {
+      console.log(`[KDL] INSERT [${i + 1}/${data.length}] ${tableName}: ${sql.substring(0, 200)}...`);
       await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
+      successCount++;
+      console.log(`[KDL] INSERT [${i + 1}/${data.length}] ${tableName}: OK`);
+    } catch (error: any) {
+      console.error(`[KDL] INSERT [${i + 1}/${data.length}] ${tableName}: FAILED`, {
+        status: error?.status,
+        statusText: error?.statusText,
+        message: error?.message,
+        sql: sql.substring(0, 300),
+      });
+    }
+  }
+
+  console.log(`[KDL] insertIntoKDL: ${successCount}/${data.length} rows inserted into ${tableName}`);
+  return successCount > 0;
+}
+
+/**
+ * Upsert data into a KDL table.
+ * Tries UPDATE first (matching on whereColumn), falls back to INSERT if no match.
+ */
+export async function upsertIntoKDL(
+  token: string | undefined,
+  tableName: string,
+  data: SQLRow,
+  whereClause: string,
+  schemaName: string = 'main'
+): Promise<boolean> {
+  const baseUrl = process.env.KAMAN_API_URL || 'https://kaman.in';
+  console.log(`[KDL] upsertIntoKDL: ${schemaName}.${tableName} WHERE ${whereClause} | baseUrl=${baseUrl}`);
+
+  const kaman = getKamanClient(token);
+
+  try {
+    // Check if row exists
+    const existing = await kaman.kdl.query({
+      lakeName: KDL_LAKEHOUSE,
+      schemaName,
+      tableName,
+      where: whereClause,
+      limit: 1,
+    });
+
+    if (existing.data && existing.data.length > 0) {
+      // UPDATE
+      const setClauses = Object.entries(data)
+        .filter(([col]) => col !== 'id' && col !== 'created_at') // don't update id or created_at
+        .map(([col, val]) => `"${col}" = ${formatSQLValue(val)}`)
+        .join(', ');
+      const sql = `UPDATE "${schemaName}"."${tableName}" SET ${setClauses} WHERE ${whereClause}`;
+      console.log(`[KDL] UPSERT (UPDATE): ${sql.substring(0, 300)}...`);
+      await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
+      console.log(`[KDL] UPSERT (UPDATE): OK`);
+    } else {
+      // INSERT
+      const columns = Object.keys(data);
+      const values = columns.map((col) => formatSQLValue(data[col]));
+      const sql = `INSERT INTO "${schemaName}"."${tableName}" ("${columns.join('", "')}") VALUES (${values.join(', ')})`;
+      console.log(`[KDL] UPSERT (INSERT): ${sql.substring(0, 300)}...`);
+      await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
+      console.log(`[KDL] UPSERT (INSERT): OK`);
     }
 
     return true;
-  } catch (error) {
-    console.error(`[KDL] Error inserting into ${tableName}:`, error);
+  } catch (error: any) {
+    console.error(`[KDL] upsertIntoKDL error for ${tableName}:`, {
+      status: error?.status,
+      statusText: error?.statusText,
+      message: error?.message,
+      whereClause,
+    });
     return false;
   }
 }
@@ -432,19 +610,20 @@ export async function updateInKDL(
     const kaman = getKamanClient(token);
 
     const setClauses = Object.entries(data)
-      .map(([col, val]) => {
-        if (val === null || val === undefined) return `"${col}" = NULL`;
-        if (typeof val === 'string') return `"${col}" = '${val.replace(/'/g, "''")}'`;
-        if (val instanceof Date) return `"${col}" = '${val.toISOString()}'`;
-        return `"${col}" = ${val}`;
-      })
+      .map(([col, val]) => `"${col}" = ${formatSQLValue(val)}`)
       .join(', ');
 
     const sql = `UPDATE "${schemaName}"."${tableName}" SET ${setClauses} WHERE ${whereClause}`;
+    console.log(`[KDL] UPDATE ${tableName}: ${sql.substring(0, 300)}...`);
     await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
+    console.log(`[KDL] UPDATE ${tableName}: OK`);
     return true;
-  } catch (error) {
-    console.error(`[KDL] Error updating ${tableName}:`, error);
+  } catch (error: any) {
+    console.error(`[KDL] Error updating ${tableName}:`, {
+      status: error?.status,
+      statusText: error?.statusText,
+      message: error?.message,
+    });
     return false;
   }
 }
@@ -495,7 +674,7 @@ export async function getLastInsertedRow(
       row[col] = rowValues[idx] as SQLPrimitive;
     });
 
-    return result.data[0];
+    return result.data[0] as unknown as SQLRow;
   } catch (error: unknown) {
     console.error(`[KDL] getLastInsertedRow error for ${schemaName}.${tableName}:`, error);
     return null;

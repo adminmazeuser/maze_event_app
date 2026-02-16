@@ -1,9 +1,10 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { BarChart3, Calendar, Users, LogOut } from "lucide-react";
+import { BarChart3, Calendar, Users, LogOut, Loader2 } from "lucide-react";
 
 const navItems = [
   { to: "/dashboard", icon: BarChart3, label: "Dashboard" },
@@ -14,6 +15,40 @@ const navItems = [
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const [authChecked, setAuthChecked] = useState(false);
+
+  useEffect(() => {
+    // Verify token is still valid on mount
+    fetch("/api/auth/me")
+      .then((res) => {
+        if (!res.ok) {
+          // Token invalid or expired — redirect to login
+          router.replace("/auth?expired=true");
+        } else {
+          setAuthChecked(true);
+        }
+      })
+      .catch(() => {
+        router.replace("/auth?expired=true");
+      });
+  }, [router]);
+
+  const handleSignOut = async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch {
+      // ignore
+    }
+    router.push("/auth");
+  };
+
+  if (!authChecked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen">
@@ -45,7 +80,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <div className="p-3 border-t border-sidebar-border">
           <button
             type="button"
-            onClick={() => router.push("/")}
+            onClick={handleSignOut}
             className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground transition-colors"
           >
             <LogOut className="h-4 w-4" />

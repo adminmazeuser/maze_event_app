@@ -1,45 +1,114 @@
 "use client";
 
+import { useEffect, useState, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { sampleEvents, sampleSponsors, getEventSponsors } from "@/lib/sample-data";
-import { ExternalLink, AlertCircle, LayoutList, TableIcon, ChevronDown } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { ExternalLink, AlertCircle, LayoutList, TableIcon, ChevronDown, Loader2 } from "lucide-react";
+import { cn, fetchWithAuth } from "@/lib/utils";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { useState, useMemo } from "react";
+
+interface Event {
+  id: string | number;
+  name: string;
+  status: string;
+}
+
+interface Sponsor {
+  id: number;
+  event_id: number;
+  name: string;
+  logo_url: string | null;
+  tier: string | null;
+  website_url: string | null;
+  changed: boolean;
+  created_at: string;
+  updated_at: string;
+}
 
 const tierColors: Record<string, string> = {
   Gold: "bg-yellow-100 text-yellow-800 border-yellow-300",
   Silver: "bg-gray-100 text-gray-600 border-gray-300",
   Bronze: "bg-orange-100 text-orange-800 border-orange-300",
+  Platinum: "bg-purple-100 text-purple-800 border-purple-300",
+  Diamond: "bg-cyan-100 text-cyan-800 border-cyan-300",
 };
 
 export default function SponsorsPage() {
+  const [events, setEvents] = useState<Event[]>([]);
+  const [sponsors, setSponsors] = useState<Sponsor[]>([]);
+  const [loading, setLoading] = useState(true);
   const [view, setView] = useState<"grouped" | "table">("grouped");
-  const [openEvents, setOpenEvents] = useState<string[]>(sampleEvents.filter((e) => e.status !== "Completed").map((e) => e.id));
+  const [openEvents, setOpenEvents] = useState<string[]>([]);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [filterEvent, setFilterEvent] = useState("all");
   const [filterTier, setFilterTier] = useState("all");
   const [filterChanged, setFilterChanged] = useState("all");
 
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const loadData = async () => {
+    try {
+      const [eventsRes, sponsorsRes] = await Promise.all([
+        fetchWithAuth("/api/events?limit=100"),
+        fetchWithAuth("/api/sponsors?limit=1000"),
+      ]);
+
+      if (eventsRes.ok) {
+        const eventsData = await eventsRes.json();
+        const evts = eventsData.data || [];
+        setEvents(evts);
+        setOpenEvents(evts.filter((e: Event) => e.status !== "Completed").map((e: Event) => String(e.id)));
+      }
+
+      if (sponsorsRes.ok) {
+        const sponsorsData = await sponsorsRes.json();
+        setSponsors(sponsorsData.data || []);
+      }
+    } catch (error) {
+      console.error("Error loading sponsors data:", error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const toggleEvent = (id: string) => {
     setOpenEvents((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
   };
 
+  const getEventSponsors = (eventId: string | number): Sponsor[] => {
+    return sponsors.filter((sp) => String(sp.event_id) === String(eventId));
+  };
+
   const filteredSponsors = useMemo(() => {
-    return sampleSponsors.filter((sp) => {
+    return sponsors.filter((sp) => {
       if (searchQuery && !sp.name.toLowerCase().includes(searchQuery.toLowerCase())) return false;
-      if (filterEvent !== "all" && sp.eventId !== filterEvent) return false;
+      if (filterEvent !== "all" && String(sp.event_id) !== filterEvent) return false;
       if (filterTier !== "all" && sp.tier !== filterTier) return false;
       if (filterChanged === "changed" && !sp.changed) return false;
       if (filterChanged === "unchanged" && sp.changed) return false;
       return true;
     });
-  }, [searchQuery, filterEvent, filterTier, filterChanged]);
+  }, [sponsors, searchQuery, filterEvent, filterTier, filterChanged]);
+
+  // Get unique tiers for filter dropdown
+  const uniqueTiers = useMemo(() => {
+    const tiers = new Set(sponsors.map((s) => s.tier).filter(Boolean));
+    return Array.from(tiers) as string[];
+  }, [sponsors]);
+
+  if (loading) {
+    return (
+      <div className="p-6 flex items-center justify-center min-h-[400px]">
+        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
 
   return (
     <div className="p-6 space-y-6">
@@ -68,15 +137,15 @@ export default function SponsorsPage() {
                 <Input placeholder="Search sponsor name..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="w-56" />
                 <select className="rounded-md border border-input bg-background px-3 py-2 text-sm" value={filterEvent} onChange={(e) => setFilterEvent(e.target.value)}>
                   <option value="all">All Events</option>
-                  {sampleEvents.map((evt) => (
-                    <option key={evt.id} value={evt.id}>{evt.name}</option>
+                  {events.map((evt) => (
+                    <option key={evt.id} value={String(evt.id)}>{evt.name}</option>
                   ))}
                 </select>
                 <select className="rounded-md border border-input bg-background px-3 py-2 text-sm" value={filterTier} onChange={(e) => setFilterTier(e.target.value)}>
                   <option value="all">All Tiers</option>
-                  <option value="Gold">Gold</option>
-                  <option value="Silver">Silver</option>
-                  <option value="Bronze">Bronze</option>
+                  {uniqueTiers.map((tier) => (
+                    <option key={tier} value={tier}>{tier}</option>
+                  ))}
                 </select>
                 <select className="rounded-md border border-input bg-background px-3 py-2 text-sm" value={filterChanged} onChange={(e) => setFilterChanged(e.target.value)}>
                   <option value="all">All Status</option>
@@ -107,7 +176,7 @@ export default function SponsorsPage() {
                     </TableRow>
                   ) : (
                     filteredSponsors.map((sp) => {
-                      const event = sampleEvents.find((e) => e.id === sp.eventId);
+                      const event = events.find((e) => String(e.id) === String(sp.event_id));
                       return (
                         <TableRow key={sp.id} className={cn(sp.changed && "bg-destructive/5")}>
                           <TableCell className="font-medium">
@@ -118,14 +187,24 @@ export default function SponsorsPage() {
                               {sp.name}
                             </div>
                           </TableCell>
-                          <TableCell className="text-sm">{event?.name}</TableCell>
-                          <TableCell><Badge className={tierColors[sp.tier]} variant="outline">{sp.tier}</Badge></TableCell>
+                          <TableCell className="text-sm">{event?.name || `Event #${sp.event_id}`}</TableCell>
                           <TableCell>
-                            <a href={sp.websiteUrl} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline inline-flex items-center gap-1 text-sm">
-                              Visit <ExternalLink className="h-3 w-3" />
-                            </a>
+                            {sp.tier ? (
+                              <Badge className={tierColors[sp.tier] || "bg-gray-100 text-gray-600 border-gray-300"} variant="outline">{sp.tier}</Badge>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">-</span>
+                            )}
                           </TableCell>
-                          <TableCell className="text-sm text-muted-foreground">{sp.updatedAt}</TableCell>
+                          <TableCell>
+                            {sp.website_url ? (
+                              <a href={sp.website_url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline inline-flex items-center gap-1 text-sm">
+                                Visit <ExternalLink className="h-3 w-3" />
+                              </a>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">-</span>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-sm text-muted-foreground">{sp.updated_at ? new Date(sp.updated_at).toLocaleDateString() : "-"}</TableCell>
                           <TableCell>
                             {sp.changed ? (
                               <Badge variant="destructive" className="text-xs gap-1"><AlertCircle className="h-3 w-3" />Changed</Badge>
@@ -144,82 +223,102 @@ export default function SponsorsPage() {
         </>
       )}
 
-      {view === "grouped" && sampleEvents.map((event) => {
-        const sponsors = getEventSponsors(event.id);
-        const isOpen = openEvents.includes(event.id);
-        const changedCount = sponsors.filter((s) => s.changed).length;
+      {view === "grouped" && (
+        events.length === 0 ? (
+          <Card>
+            <CardContent className="py-8 text-center">
+              <p className="text-muted-foreground">No events found. Create events and scrape sponsors to see them here.</p>
+            </CardContent>
+          </Card>
+        ) : (
+          events.map((event) => {
+            const eventSponsors = getEventSponsors(event.id);
+            const isOpen = openEvents.includes(String(event.id));
+            const changedCount = eventSponsors.filter((s) => s.changed).length;
 
-        return (
-          <Collapsible key={event.id} open={isOpen} onOpenChange={() => toggleEvent(event.id)}>
-            <Card>
-              <CollapsibleTrigger className="w-full">
-                <CardHeader className="flex flex-row items-center justify-between cursor-pointer hover:bg-muted/50 transition-colors rounded-t-lg">
-                  <div className="flex items-center gap-3">
-                    <CardTitle className="text-lg">{event.name}</CardTitle>
-                    <Badge variant="outline" className="text-xs">{event.status}</Badge>
-                    {changedCount > 0 && (
-                      <Badge variant="destructive" className="text-xs gap-1">
-                        <AlertCircle className="h-3 w-3" />{changedCount} changed
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-2 text-muted-foreground">
-                    <span className="text-sm">{sponsors.length} sponsors</span>
-                    <ChevronDown className={cn("h-4 w-4 transition-transform", isOpen && "rotate-180")} />
-                  </div>
-                </CardHeader>
-              </CollapsibleTrigger>
-              <CollapsibleContent>
-                <CardContent className="pt-0">
-                  {sponsors.length === 0 ? (
-                    <p className="text-sm text-muted-foreground py-4">No sponsors tracked yet.</p>
-                  ) : (
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Sponsor</TableHead>
-                          <TableHead>Tier</TableHead>
-                          <TableHead>Website</TableHead>
-                          <TableHead>Last Updated</TableHead>
-                          <TableHead>Status</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {sponsors.map((sp) => (
-                          <TableRow key={sp.id} className={cn(sp.changed && "bg-destructive/5")}>
-                            <TableCell className="font-medium">
-                              <div className="flex items-center gap-2">
-                                <div className="h-8 w-8 rounded bg-muted flex items-center justify-center text-xs font-bold text-muted-foreground">
-                                  {sp.name.charAt(0)}
-                                </div>
-                                {sp.name}
-                              </div>
-                            </TableCell>
-                            <TableCell><Badge className={tierColors[sp.tier]} variant="outline">{sp.tier}</Badge></TableCell>
-                            <TableCell>
-                              <a href={sp.websiteUrl} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline inline-flex items-center gap-1 text-sm">
-                                Visit <ExternalLink className="h-3 w-3" />
-                              </a>
-                            </TableCell>
-                            <TableCell className="text-sm text-muted-foreground">{sp.updatedAt}</TableCell>
-                            <TableCell>
-                              {sp.changed ? (
-                                <Badge variant="destructive" className="text-xs gap-1"><AlertCircle className="h-3 w-3" />Changed</Badge>
-                              ) : (
-                                <span className="text-xs text-muted-foreground">No changes</span>
-                              )}
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  )}
-                </CardContent>
-              </CollapsibleContent>
-            </Card>
-          </Collapsible>
-        );
-      })}
+            return (
+              <Collapsible key={event.id} open={isOpen} onOpenChange={() => toggleEvent(String(event.id))}>
+                <Card>
+                  <CollapsibleTrigger className="w-full">
+                    <CardHeader className="flex flex-row items-center justify-between cursor-pointer hover:bg-muted/50 transition-colors rounded-t-lg">
+                      <div className="flex items-center gap-3">
+                        <CardTitle className="text-lg">{event.name}</CardTitle>
+                        <Badge variant="outline" className="text-xs">{event.status}</Badge>
+                        {changedCount > 0 && (
+                          <Badge variant="destructive" className="text-xs gap-1">
+                            <AlertCircle className="h-3 w-3" />{changedCount} changed
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 text-muted-foreground">
+                        <span className="text-sm">{eventSponsors.length} sponsors</span>
+                        <ChevronDown className={cn("h-4 w-4 transition-transform", isOpen && "rotate-180")} />
+                      </div>
+                    </CardHeader>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <CardContent className="pt-0">
+                      {eventSponsors.length === 0 ? (
+                        <p className="text-sm text-muted-foreground py-4">No sponsors tracked yet.</p>
+                      ) : (
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Sponsor</TableHead>
+                              <TableHead>Tier</TableHead>
+                              <TableHead>Website</TableHead>
+                              <TableHead>Last Updated</TableHead>
+                              <TableHead>Status</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {eventSponsors.map((sp) => (
+                              <TableRow key={sp.id} className={cn(sp.changed && "bg-destructive/5")}>
+                                <TableCell className="font-medium">
+                                  <div className="flex items-center gap-2">
+                                    <div className="h-8 w-8 rounded bg-muted flex items-center justify-center text-xs font-bold text-muted-foreground">
+                                      {sp.name.charAt(0)}
+                                    </div>
+                                    {sp.name}
+                                  </div>
+                                </TableCell>
+                                <TableCell>
+                                  {sp.tier ? (
+                                    <Badge className={tierColors[sp.tier] || "bg-gray-100 text-gray-600 border-gray-300"} variant="outline">{sp.tier}</Badge>
+                                  ) : (
+                                    <span className="text-xs text-muted-foreground">-</span>
+                                  )}
+                                </TableCell>
+                                <TableCell>
+                                  {sp.website_url ? (
+                                    <a href={sp.website_url} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline inline-flex items-center gap-1 text-sm">
+                                      Visit <ExternalLink className="h-3 w-3" />
+                                    </a>
+                                  ) : (
+                                    <span className="text-xs text-muted-foreground">-</span>
+                                  )}
+                                </TableCell>
+                                <TableCell className="text-sm text-muted-foreground">{sp.updated_at ? new Date(sp.updated_at).toLocaleDateString() : "-"}</TableCell>
+                                <TableCell>
+                                  {sp.changed ? (
+                                    <Badge variant="destructive" className="text-xs gap-1"><AlertCircle className="h-3 w-3" />Changed</Badge>
+                                  ) : (
+                                    <span className="text-xs text-muted-foreground">No changes</span>
+                                  )}
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      )}
+                    </CardContent>
+                  </CollapsibleContent>
+                </Card>
+              </Collapsible>
+            );
+          })
+        )
+      )}
     </div>
   );
 }

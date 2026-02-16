@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getKamanClient } from "@/lib/kaman";
-import { createTable, getLastInsertedRow, insertIntoKDL, tableExists, TABLES } from "@/lib/kdl";
+import { createTable, getLastInsertedRow, insertIntoKDL, updateInKDL, deleteFromKDL, tableExists, TABLES } from "@/lib/kdl";
 import { getToken } from "@/lib/auth";
 
 const EVENTS_TABLE = TABLES.find((table) => table.table_name === "events");
@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
       columns: ["COUNT(*) AS total"],
     });
 
-    const total = totalResult.data?.[0]?.total || 0;
+    const total = (totalResult.data?.[0] as any)?.total || 0;
 
     return NextResponse.json({
       data: result.data || [],
@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
         total,
       },
     });
-  } catch (error) {
+  } catch (error: any) {
     console.error("Error retrieving events with pagination:", error);
 
     if (error.status === 401) {
@@ -63,8 +63,8 @@ export async function POST(request: NextRequest) {
   try {
     const body = (await request.json());
 
-    if (!body.id || !body.name || !body.start_date || !body.end_date || !body.status || !body.description || !body.location) {
-      return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
+    if (!body.name || !body.start_date || !body.end_date || !body.status) {
+      return NextResponse.json({ error: "Missing required fields (name, start_date, end_date, status)" }, { status: 400 });
     }
 
     const token:any = await getToken();
@@ -139,8 +139,8 @@ export async function PUT(request: NextRequest) {
     const body = await request.json();
 
     // Validate required fields
-    if (!body.id || !body.name || !body.start_date || !body.end_date || !body.status || !body.description || !body.location) {
-      return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
+    if (!body.id || !body.name || !body.start_date || !body.end_date || !body.status) {
+      return NextResponse.json({ error: "Missing required fields (id, name, start_date, end_date, status)" }, { status: 400 });
     }
 
     const token = await getToken();
@@ -159,11 +159,10 @@ export async function PUT(request: NextRequest) {
     }
 
     // Update the event
-    const updateResult = await kaman.kdl.update({
-      lakeName: process.env.KDL_LAKEHOUSE || "maze_events",
-      schemaName: EVENTS_TABLE?.schema_name || "main",
-      tableName: EVENTS_TABLE?.table_name || "events",
-      data: {
+    const success = await updateInKDL(
+      token as string,
+      "events",
+      {
         name: body.name,
         description: body.description,
         start_date: body.start_date,
@@ -171,12 +170,11 @@ export async function PUT(request: NextRequest) {
         location: body.location,
         sponsors_portal_link: body.sponsors_portal_link,
         status: body.status,
-        updated_at: new Date().toISOString(),
       },
-      where: `id = '${body.id}'`,
-    });
+      `id = '${body.id}'`
+    );
 
-    if (updateResult.rowCount === 0) {
+    if (!success) {
       return NextResponse.json({ error: "Failed to update event" }, { status: 500 });
     }
 
@@ -214,14 +212,13 @@ export async function DELETE(request: NextRequest) {
     }
 
     // Delete the event
-    const deleteResult = await kaman.kdl.delete({
-      lakeName: process.env.KDL_LAKEHOUSE || "maze_events",
-      schemaName: EVENTS_TABLE?.schema_name || "main",
-      tableName: EVENTS_TABLE?.table_name || "events",
-      where: `id = '${id}'`,
-    });
+    const success = await deleteFromKDL(
+      token as string,
+      "events",
+      `id = '${id}'`
+    );
 
-    if (deleteResult.rowCount === 0) {
+    if (!success) {
       return NextResponse.json({ error: "Failed to delete event" }, { status: 500 });
     }
 

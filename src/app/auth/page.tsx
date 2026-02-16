@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,10 +12,17 @@ export default function AuthPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const defaultSignUp = useMemo(() => searchParams.get("mode") === "signup", [searchParams]);
+  const isExpired = useMemo(() => searchParams.get("expired") === "true", [searchParams]);
   const [isSignUp, setIsSignUp] = useState(defaultSignUp);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (isExpired) {
+      toast.error("Your session has expired. Please sign in again.");
+    }
+  }, [isExpired]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
