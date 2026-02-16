@@ -16,7 +16,7 @@ COPY . .
 
 ENV NEXT_TELEMETRY_DISABLED=1
 
-RUN yarn build
+RUN yarn build --webpack
 
 # Production image, copy all the files and run next
 FROM base AS runner
