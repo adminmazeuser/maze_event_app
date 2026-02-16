@@ -2,7 +2,7 @@ services:
   maze-events:
     build: .
     ports:
-      - "3000:3000"
+      - "3960:3000"
     environment:
       - KAMAN_API_URL=${KAMAN_API_URL}
       - KAMAN_API_KEY=${KAMAN_API_KEY}
