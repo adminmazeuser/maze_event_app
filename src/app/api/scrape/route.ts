@@ -8,7 +8,7 @@ import {
   TABLES,
 } from "@/lib/kdl";
 
-const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "maze_events";
+const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 const SCRAPE_EXPERT_ID = process.env.SCRAPE_EXPERT_ID || "347_0";
 
 interface ExtractedSponsor {

@@ -164,6 +164,8 @@ export default function EventsPage() {
   const [sponsorCounts, setSponsorCounts] = useState<Record<string, number>>({});
   const [scrapingEventId, setScrapingEventId] = useState<string | number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [filterStatus, setFilterStatus] = useState("all");
 
   const loadEvents = useCallback(async (page = 1) => {
     try {
@@ -327,6 +329,15 @@ export default function EventsPage() {
 
   const totalPages = Math.ceil(pagination.total / pagination.limit);
 
+  const filteredEvents = events.filter((evt) => {
+    if (filterStatus !== "all" && evt.status !== filterStatus) return false;
+    if (searchQuery) {
+      const query = searchQuery.toLowerCase();
+      return evt.name.toLowerCase().includes(query) || evt.location.toLowerCase().includes(query);
+    }
+    return true;
+  });
+
   return (
     <div className="p-6 space-y-6">
       <div className="flex items-center justify-between">
@@ -369,6 +380,20 @@ export default function EventsPage() {
       </div>
 
       <Card>
+        <CardContent className="pt-4 pb-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <select className="rounded-md border border-input bg-background px-3 py-2 text-sm min-w-[150px]" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
+              <option value="all">All Status</option>
+              <option value="Active">Active</option>
+              <option value="Upcoming">Upcoming</option>
+              <option value="Completed">Completed</option>
+            </select>
+            <Input placeholder="Search by event name or location..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="flex-1 min-w-[300px]" />
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
         <CardContent className="p-0">
           <Table>
             <TableHeader>
@@ -382,12 +407,14 @@ export default function EventsPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {events.length === 0 ? (
+              {filteredEvents.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="text-center text-muted-foreground py-8">No events found. Create one to get started.</TableCell>
+                  <TableCell colSpan={6} className="text-center text-muted-foreground py-8">
+                    {events.length === 0 ? "No events found. Create one to get started." : "No events match your filters."}
+                  </TableCell>
                 </TableRow>
               ) : (
-                events.map((evt) => {
+                filteredEvents.map((evt) => {
                   const count = sponsorCounts[String(evt.id)] ?? 0;
                   const isScraping = scrapingEventId === evt.id;
                   const portalLink = getEventField(evt, "sponsorsPortalLink");

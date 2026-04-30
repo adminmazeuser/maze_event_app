@@ -42,7 +42,7 @@ export async function POST(request: NextRequest) {
           console.log("[Category Value] Table created successfully");
         }
       }
-      const lakehouse = process.env.KDL_LAKEHOUSE || "maze_events";
+      const lakehouse = process.env.KDL_LAKEHOUSE || "mazeevents";
       const lastRow = await getLastInsertedRow(token, lakehouse, "users", "main");
       console.log("==========lastrow==============");
       console.log(lastRow);

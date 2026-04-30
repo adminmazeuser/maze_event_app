@@ -4,7 +4,7 @@ import { getToken } from "@/lib/auth";
 import { TABLES } from "@/lib/kdl";
 
 const SCRAPE_LOGS_TABLE = TABLES.find((t) => t.table_name === "scrape_logs");
-const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "maze_events";
+const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 
 export async function GET(request: NextRequest) {
   try {

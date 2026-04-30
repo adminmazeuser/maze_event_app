@@ -21,9 +21,10 @@ export async function GET(request: NextRequest) {
     }
 
     const kaman = getKamanClient(token);
-
+    console.log("=================>kaman==========",kaman);
+    
     const result = await kaman.kdl.query({
-      lakeName: process.env.KDL_LAKEHOUSE || "maze_events",
+      lakeName: process.env.KDL_LAKEHOUSE || "mazeevents",
       schemaName: EVENTS_TABLE?.schema_name || "main",
       tableName: EVENTS_TABLE?.table_name || "events",
       limit,
@@ -31,7 +32,7 @@ export async function GET(request: NextRequest) {
     });
 
     const totalResult = await kaman.kdl.query({
-      lakeName: process.env.KDL_LAKEHOUSE || "maze_events",
+      lakeName: process.env.KDL_LAKEHOUSE || "mazeevents",
       schemaName: EVENTS_TABLE?.schema_name || "main",
       tableName: EVENTS_TABLE?.table_name || "events",
       columns: ["COUNT(*) AS total"],
@@ -68,10 +69,12 @@ export async function POST(request: NextRequest) {
     }
 
     const token:any = await getToken();
+    console.log(token,"===================token");
+    
     const kaman = getKamanClient(token);
-
+console.log("=================>kaman==========", kaman);
     const existingEvent = await kaman.kdl.query({
-      lakeName: process.env.KDL_LAKEHOUSE || "maze_events",
+      lakeName: process.env.KDL_LAKEHOUSE || "mazeevents",
       schemaName: EVENTS_TABLE?.schema_name || "main",
       tableName: EVENTS_TABLE?.table_name || "events",
       where: `name = '${body.name.replace(/'/g, "''")}'`,
@@ -91,7 +94,7 @@ export async function POST(request: NextRequest) {
           console.log(" Table created successfully");
         }
       }
-      const lakehouse = process.env.KDL_LAKEHOUSE || "maze_events";
+      const lakehouse = process.env.KDL_LAKEHOUSE || "mazeevents";
       const lastRow = await getLastInsertedRow(token, lakehouse, "events", "main");
       console.log("==========lastrow==============");
       console.log(lastRow);
@@ -148,7 +151,7 @@ export async function PUT(request: NextRequest) {
 
     // Check if the event exists
     const existingEvent = await kaman.kdl.query({
-      lakeName: process.env.KDL_LAKEHOUSE || "maze_events",
+      lakeName: process.env.KDL_LAKEHOUSE || "mazeevents",
       schemaName: EVENTS_TABLE?.schema_name || "main",
       tableName: EVENTS_TABLE?.table_name || "events",
       where: `id = '${body.id}'`,
@@ -201,7 +204,7 @@ export async function DELETE(request: NextRequest) {
 
     // Check if the event exists
     const existingEvent = await kaman.kdl.query({
-      lakeName: process.env.KDL_LAKEHOUSE || "maze_events",
+      lakeName: process.env.KDL_LAKEHOUSE || "mazeevents",
       schemaName: EVENTS_TABLE?.schema_name || "main",
       tableName: EVENTS_TABLE?.table_name || "events",
       where: `id = '${id}'`,

@@ -2,11 +2,13 @@ import { NextResponse } from "next/server";
 import { getKamanClient } from "@/lib/kaman";
 import { getToken } from "@/lib/auth";
 
-const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "maze_events";
+const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 
 export async function GET() {
   try {
     const token = await getToken();
+    console.log(token,"==================>Token");
+    
     if (!token) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
@@ -23,10 +25,12 @@ export async function GET() {
     const totalEvents = events.length;
     const activeEvents = events.filter((e: any) => e.status === "Active").length;
     const upcomingEvents = events.filter((e: any) => e.status === "Upcoming").length;
+    const completedEvents = events.filter((e: any) => e.status === "Completed").length;
 
     // Fetch sponsors stats
     let totalSponsors = 0;
     let changedSponsors = 0;
+    let tierDistribution: Record<string, number> = {};
     try {
       const sponsorCountResult = await kaman.kdl.query({
         lakeName: KDL_LAKEHOUSE,
@@ -44,6 +48,29 @@ export async function GET() {
         where: "changed = true",
       });
       changedSponsors = Number((changedResult.data?.[0] as any)?.total || 0);
+
+      // Fetch all sponsors to count by tier
+      const allSponsorsResult = await kaman.kdl.query({
+        lakeName: KDL_LAKEHOUSE,
+        schemaName: "main",
+        tableName: "sponsors",
+        limit: 10000,
+      });
+      const allSponsors = (allSponsorsResult.data || []) as any[];
+      tierDistribution = {};
+      
+      // Count sponsors by tier (actual tier names from database)
+      allSponsors.forEach((sponsor: any) => {
+        if (sponsor.tier) {
+          tierDistribution[sponsor.tier] = (tierDistribution[sponsor.tier] || 0) + 1;
+        }
+      });
+      
+      console.log("Tier Distribution:", {
+        totalSponsors: allSponsors.length,
+        tierDistribution,
+        sponsors: allSponsors.slice(0, 5).map((s: any) => ({ name: s.name, tier: s.tier }))
+      });
     } catch {
       // sponsors table may not exist yet
     }
@@ -67,8 +94,10 @@ export async function GET() {
       totalEvents,
       activeEvents,
       upcomingEvents,
+      completedEvents,
       totalSponsors,
       changedSponsors,
+      tierDistribution,
       recentLogs,
       events,
     });

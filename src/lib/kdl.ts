@@ -57,12 +57,17 @@ export const TABLES: TableDefinition[] = [
         nullable: false,
         description: "User password",
       },
-     
       {
-        name: "last_login",
-        type: "TIMESTAMP",
-        nullable: true,
-        description: "Last login timestamp",
+        name: "password",
+        type: "VARCHAR",
+        nullable: false,
+        description: "User password",
+      },
+      {
+        name: "userRole",
+        type: "VARCHAR",
+        nullable: false,
+        description: "User role",
       },
       {
         name: "created_at",

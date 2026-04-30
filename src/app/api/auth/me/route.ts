@@ -4,7 +4,8 @@ import { isMockMode } from '@/lib/kaman';
 
 export async function GET() {
   try {
-    const token = await getToken();
+    // const token = await getToken();
+    const token = process.env.KAMAN_TOKEN || (await getToken());
 
     if (!token) {
       return NextResponse.json(

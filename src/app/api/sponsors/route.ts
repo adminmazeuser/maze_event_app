@@ -4,7 +4,7 @@ import { createTable, getLastInsertedRow, insertIntoKDL, updateInKDL, deleteFrom
 import { getToken } from "@/lib/auth";
 
 const SPONSORS_TABLE = TABLES.find((t) => t.table_name === "sponsors");
-const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "maze_events";
+const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 
 export async function GET(request: NextRequest) {
   try {
