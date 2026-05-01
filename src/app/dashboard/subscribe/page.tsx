@@ -1,70 +1,72 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Card, CardContent } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Calendar } from "@/components/ui/calendar";
-import { cn, fetchWithAuth } from "@/lib/utils";
-import {
-  Loader2,
-  CalendarCheck2,
-  Search,
-  LayoutGrid,
-  List,
-} from "lucide-react";
+import { fetchWithAuth } from "@/lib/utils";
+import { CalendarCheck2, Loader2, Search, X } from "lucide-react";
+import { fetchEventsApiforSubscribe } from "@/lib/api";
+import { getUserFromCookie } from "@/lib/getUserFromCookie";
+import { ViewToggle } from "@/components/events/ViewToggle";
+import { EventsTable } from "@/components/events/EventsTable";
+import { EventCard, EventCardSkeleton } from "@/components/events/EventCard";
+import { EventPagination } from "@/components/events/EventPagination";
+import { SubscribeEvent, ViewMode } from "@/components/events/types";
 
-interface Event {
-  id: string | number;
-  name: string;
-  description: string;
-  start_date?: string;
-  location: string;
-  status: "Active" | "Upcoming" | "Completed" | string;
-  isSubscribe?: boolean;
-}
-
-const statusOptions = [
+const STATUS_OPTIONS = [
   { label: "All Statuses", value: "" },
   { label: "Active", value: "Active" },
   { label: "Upcoming", value: "Upcoming" },
   { label: "Completed", value: "Completed" },
 ];
 
+const ITEMS_PER_PAGE = 10;
+
 export default function SubscribePage() {
-  const [events, setEvents] = useState<Event[]>([]);
+  const [events, setEvents] = useState<SubscribeEvent[]>([]);
   const [selected, setSelected] = useState<Set<string | number>>(new Set());
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Filters
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [fromDate, setFromDate] = useState<Date | null>(null);
   const [toDate, setToDate] = useState<Date | null>(null);
-  const [loading, setLoading] = useState(true);
   const [showFromCalendar, setShowFromCalendar] = useState(false);
   const [showToCalendar, setShowToCalendar] = useState(false);
 
+  // View & pagination
+  const [view, setView] = useState<ViewMode>("list");
+  const [page, setPage] = useState(1);
+
   useEffect(() => {
-    fetchEvents();
+    loadEvents();
   }, []);
 
-  const fetchEvents = async () => {
+  const loadEvents = async () => {
     setLoading(true);
     try {
-      const res = await fetchWithAuth("/api/events?limit=100");
-      const data = await res.json();
-      // Simulate isSubscribe for demo; replace with real logic
-      const userEvents = (data.data || []).map((e: any, i: number) => ({
+      const res = await fetchEventsApiforSubscribe({ page: 1, limit: 100 });
+      const allEvents: SubscribeEvent[] = res.data;
+      const currentUser = getUserFromCookie();
+      const currentUserId = currentUser?.id;
+
+      const enriched = allEvents.map((e) => ({
         ...e,
-        isSubscribe: Boolean(e.isSubscribe), // Replace with real user subscription info
+        isSubscribe:
+          currentUserId != null && String(e.user_id) === String(currentUserId),
       }));
-      setEvents(userEvents);
-      setSelected(
-        new Set(
-          userEvents.filter((e: any) => e.isSubscribe).map((e: any) => e.id),
-        ),
-      );
-    } catch (e) {
+
+      const subscribedIds = enriched
+        .filter((e) => e.isSubscribe)
+        .map((e) => e.id);
+
+      setEvents(enriched);
+      setSelected(new Set(subscribedIds));
+    } catch (err) {
+      console.error("Failed to fetch events", err);
       setEvents([]);
     } finally {
       setLoading(false);
@@ -83,245 +85,272 @@ export default function SubscribePage() {
     });
   };
 
-  const filteredEvents = events.filter((event) => {
-    const matchesSearch =
-      event.name.toLowerCase().includes(search.toLowerCase()) ||
-      event.location?.toLowerCase().includes(search.toLowerCase());
-    const matchesStatus = status ? event.status === status : true;
-    const matchesFrom = fromDate
-      ? new Date(event.start_date || "") >= fromDate
-      : true;
-    const matchesTo = toDate
-      ? new Date(event.start_date || "") <= toDate
-      : true;
-    return matchesSearch && matchesStatus && matchesFrom && matchesTo;
-  });
+  const filteredEvents = useMemo(() => {
+    return events.filter((event) => {
+      if (
+        search &&
+        !event.name.toLowerCase().includes(search.toLowerCase()) &&
+        !event.location?.toLowerCase().includes(search.toLowerCase())
+      ) {
+        return false;
+      }
+      if (status && event.status !== status) return false;
+      if (fromDate && new Date(event.start_date || "") < fromDate) return false;
+      if (toDate && new Date(event.start_date || "") > toDate) return false;
+      return true;
+    });
+  }, [events, search, status, fromDate, toDate]);
+
+  // Reset to page 1 when filters change
+  useEffect(() => {
+    setPage(1);
+  }, [search, status, fromDate, toDate, view]);
+
+  const totalPages = Math.ceil(filteredEvents.length / ITEMS_PER_PAGE);
+  const paginatedEvents = filteredEvents.slice(
+    (page - 1) * ITEMS_PER_PAGE,
+    page * ITEMS_PER_PAGE
+  );
 
   const handleAddToMyEvents = async () => {
-    // Call subscribe API for each newly checked event
-    for (const id of selected) {
+    const newlySelected = [...selected].filter((id) => {
       const event = events.find((e) => e.id === id);
-      if (event && !event.isSubscribe) {
+      return event && !event.isSubscribe;
+    });
+
+    if (newlySelected.length === 0) return;
+
+    setSubmitting(true);
+    try {
+      for (const id of newlySelected) {
         await fetchWithAuth("/api/subscribe-event", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ event_id: id }),
         });
       }
+      await loadEvents();
+    } catch (err) {
+      console.error("Failed to subscribe", err);
+    } finally {
+      setSubmitting(false);
     }
-    fetchEvents();
   };
 
+  const resetFilters = () => {
+    setSearch("");
+    setStatus("");
+    setFromDate(null);
+    setToDate(null);
+  };
+
+  const hasActiveFilters = search || status || fromDate || toDate;
+
+  const newlySelectedCount = [...selected].filter((id) => {
+    const event = events.find((e) => e.id === id);
+    return event && !event.isSubscribe;
+  }).length;
+
   return (
-    <div className="p-8 max-w-6xl mx-auto">
-      <h1 className="text-2xl font-bold mb-1">Subscribe to Events</h1>
-      <p className="text-muted-foreground mb-4">
-        Browse all events and add the ones you want to track to your My Events
-        list.
-      </p>
-      <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 rounded p-3 mb-6 flex items-center">
-        <span className="font-semibold mr-2">Important:</span>
-        Once you subscribe to an event, it cannot be removed from your tracking
-        list. Please choose carefully.
+    <div className="p-6 space-y-6 ">
+      {/* Page header */}
+      <div>
+        <h1 className="text-2xl font-bold text-foreground">Subscribe to Events</h1>
+        <p className="text-muted-foreground text-sm mt-0.5">
+          Browse events and add the ones you want to track to your list.
+        </p>
       </div>
-   <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
 
-  {/* Left Section */}
-  <div className="relative w-72">
-    <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-
-    <Input
-      placeholder="Search events by name or location..."
-      className="h-10 pl-10"
-      value={search}
-      onChange={(e) => setSearch(e.target.value)}
-    />
-  </div>
-
-  {/* Right Section */}
-  <div className="flex flex-wrap items-center justify-end gap-3">
-
-    {/* Status Filter */}
-    <select
-      className="h-10 border rounded-md px-3 text-sm bg-background"
-      value={status}
-      onChange={(e) => setStatus(e.target.value)}
-    >
-      {statusOptions.map((opt) => (
-        <option key={opt.value} value={opt.value}>
-          {opt.label}
-        </option>
-      ))}
-    </select>
-
-    {/* From Date */}
-    <div className="relative">
-      <Button
-        type="button"
-        variant="outline"
-        className="h-10 text-sm"
-        onClick={() => setShowFromCalendar((v) => !v)}
-      >
-        <CalendarCheck2 className="h-4 w-4" />
-        From date
-      </Button>
-
-      {showFromCalendar && (
-        <div className="absolute right-0 z-10 mt-2 rounded-md border bg-white shadow-lg">
-          <Calendar
-            mode="single"
-            selected={fromDate}
-            onSelect={(date) => {
-              setFromDate(date);
-              setShowFromCalendar(false);
-            }}
+      {/* Filters + view toggle */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {/* Left: search */}
+        <div className="relative w-72">
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+          <Input
+            placeholder="Search by name or location…"
+            className="h-9 pl-10 pr-9"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
           />
+          {search && (
+            <button
+              type="button"
+              onClick={() => setSearch("")}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
-      )}
-    </div>
 
-    {/* To Date */}
-    <div className="relative">
-      <Button
-        type="button"
-        variant="outline"
-        className="h-10 text-sm"
-        onClick={() => setShowToCalendar((v) => !v)}
-      >
-        <CalendarCheck2 className="h-4 w-4" />
-        To date
-      </Button>
-
-      {showToCalendar && (
-        <div className="absolute right-0 z-10 mt-2 rounded-md border bg-white shadow-lg">
-          <Calendar
-            mode="single"
-            selected={toDate}
-            onSelect={(date) => {
-              setToDate(date);
-              setShowToCalendar(false);
-            }}
-          />
-        </div>
-      )}
-    </div>
-
-    {/* Reset Filters */}
-    <Button
-      type="button"
-      variant="outline"
-      className="h-10 text-sm"
-      onClick={() => {
-        setSearch("");
-        setStatus("");
-        setFromDate(null);
-        setToDate(null);
-      }}
-    >
-      Reset Filters
-    </Button>
-
-    {/* View Toggle */}
-    <div className="flex h-10 items-center overflow-hidden rounded-md border">
-
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="h-10 w-10 rounded-none border-r"
-      >
-        <LayoutGrid className="h-4 w-4" />
-      </Button>
-
-      <Button
-        type="button"
-        variant="ghost"
-        size="icon"
-        className="h-10 w-10 rounded-none"
-      >
-        <List className="h-4 w-4" />
-      </Button>
-
-    </div>
-
-  </div>
-</div>
-      {loading ? (
-        <div className="flex justify-center items-center min-h-[200px]">
-          <Loader2 className="animate-spin h-8 w-8 text-muted-foreground" />
-        </div>
-      ) : (
-        <>
-          <div className="grid md:grid-cols-2 gap-4 mb-6">
-            {filteredEvents.map((event) => (
-              <Card
-                key={event.id}
-                className={cn(
-                  "flex flex-col border-2",
-                  selected.has(event.id)
-                    ? "border-blue-500 bg-blue-50"
-                    : "border-gray-200 bg-white",
-                )}
-              >
-                <CardContent className="flex flex-col gap-2 p-4">
-                  <div className="flex items-center gap-2 mb-1">
-                    <Checkbox
-                      checked={selected.has(event.id)}
-                      disabled={!!event.isSubscribe}
-                      onCheckedChange={() => handleCheck(event.id)}
-                    />
-                    <span className="font-semibold text-base">
-                      {event.name}
-                    </span>
-                    {event.status === "Upcoming" && (
-                      <Badge variant="secondary" className="ml-2">
-                        Upcoming
-                      </Badge>
-                    )}
-                    {event.status === "Completed" && (
-                      <Badge variant="outline" className="ml-2">
-                        Past
-                      </Badge>
-                    )}
-                  </div>
-                  <div className="text-sm text-muted-foreground mb-1">
-                    {event.description}
-                  </div>
-                  <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                    <span>
-                      <i className="lucide lucide-calendar mr-1" />
-                      {event.start_date
-                        ? new Date(event.start_date).toLocaleDateString()
-                        : "-"}
-                    </span>
-                    <span>
-                      <i className="lucide lucide-map-pin mr-1" />
-                      {event.location}
-                    </span>
-                  </div>
-                  {event.isSubscribe && (
-                    <span className="ml-auto text-xs text-gray-500 flex items-center gap-1">
-                      <i className="lucide lucide-lock" />
-                    </span>
-                  )}
-                </CardContent>
-              </Card>
+        {/* Right: filters + toggle */}
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Status */}
+          <select
+            className="h-9 rounded-md border border-input bg-background px-3 text-sm text-gray-500"
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
+          >
+            {STATUS_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
             ))}
-          </div>
-          <div className="flex items-center justify-between bg-gray-50 border rounded p-4 mb-4">
-            <span className="font-semibold">
-              {selected.size} events tracked
-            </span>
+          </select>
+
+          {/* From date */}
+          <div className="relative">
             <Button
               type="button"
-              className="text-base px-6"
-              onClick={handleAddToMyEvents}
-              disabled={selected.size === 0}
+              variant="outline"
+              className="h-9 text-sm gap-1.5 text-gray-500"
+              onClick={() => {
+                setShowFromCalendar((v) => !v);
+                setShowToCalendar(false);
+              }}
             >
-              Add to My Events
+              <CalendarCheck2 className="h-4 w-4" />
+              {fromDate ? fromDate.toLocaleDateString("en-GB", { day: "2-digit", month: "short" }) : "From Date"}
             </Button>
+            {showFromCalendar && (
+              <div className="absolute right-0 z-20 mt-2 rounded-md border bg-white shadow-lg">
+                <Calendar
+                  mode="single"
+                  selected={fromDate ?? undefined}
+                  onSelect={(date) => {
+                    setFromDate(date ?? null);
+                    setShowFromCalendar(false);
+                  }}
+                />
+              </div>
+            )}
           </div>
-        </>
+
+          {/* To date */}
+          <div className="relative">
+            <Button
+              type="button"
+              variant="outline"
+              className="h-9 text-sm gap-1.5 text-gray-500"
+              onClick={() => {
+                setShowToCalendar((v) => !v);
+                setShowFromCalendar(false);
+              }}
+            >
+              <CalendarCheck2 className="h-4 w-4" />
+              {toDate ? toDate.toLocaleDateString("en-GB", { day: "2-digit", month: "short" }) : "To Date"}
+            </Button>
+            {showToCalendar && (
+              <div className="absolute right-0 z-20 mt-2 rounded-md border bg-white shadow-lg">
+                <Calendar
+                  mode="single"
+                  selected={toDate ?? undefined}
+                  onSelect={(date) => {
+                    setToDate(date ?? null);
+                    setShowToCalendar(false);
+                  }}
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Reset */}
+          {hasActiveFilters && (
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-9 text-sm gap-1"
+              onClick={resetFilters}
+            >
+              <X className="h-3.5 w-3.5" />
+              Reset
+            </Button>
+          )}
+
+          {/* View toggle */}
+          <ViewToggle view={view} onChange={setView} />
+        </div>
+      </div>
+
+      {/* Results count */}
+      {!loading && (
+        <p className="text-xs text-muted-foreground -mt-2">
+          {filteredEvents.length} event{filteredEvents.length !== 1 ? "s" : ""} found
+        </p>
+      )}
+
+      {/* List view */}
+      {view === "list" && (
+        <EventsTable
+          events={paginatedEvents}
+          selected={selected}
+          onCheck={handleCheck}
+          loading={loading}
+          page={page}
+          totalPages={totalPages}
+          totalItems={filteredEvents.length}
+          itemsPerPage={ITEMS_PER_PAGE}
+          onPageChange={setPage}
+        />
+      )}
+
+      {/* Grid view */}
+      {view === "grid" && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {loading
+              ? Array.from({ length: 6 }).map((_, i) => <EventCardSkeleton key={i} />)
+              : paginatedEvents.length === 0
+              ? (
+                <div className="col-span-full flex flex-col items-center gap-2 py-20 text-muted-foreground">
+                  <CalendarCheck2 className="h-10 w-10 opacity-25" />
+                  <p className="text-sm font-medium">No events found</p>
+                  <p className="text-xs opacity-70">Try adjusting your search or filters.</p>
+                </div>
+              )
+              : paginatedEvents.map((event) => (
+                <EventCard
+                  key={event.id}
+                  event={event}
+                  isSelected={selected.has(event.id)}
+                  onCheck={handleCheck}
+                />
+              ))}
+          </div>
+
+          {!loading && paginatedEvents.length > 0 && (
+            <EventPagination
+              page={page}
+              totalPages={totalPages}
+              totalItems={filteredEvents.length}
+              itemsPerPage={ITEMS_PER_PAGE}
+              onPageChange={setPage}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Footer action bar */}
+      {!loading && (
+        <div className="flex items-center justify-between rounded-lg border bg-muted/30 px-5 py-3.5">
+          <div className="text-sm text-muted-foreground">
+            <span className="font-semibold text-foreground">{selected.size}</span> event
+            {selected.size !== 1 ? "s" : ""} tracked
+            {newlySelectedCount > 0 && (
+              <span className="ml-2 text-blue-600">
+                (+{newlySelectedCount} new)
+              </span>
+            )}
+          </div>
+          <Button
+            onClick={handleAddToMyEvents}
+            disabled={newlySelectedCount === 0 || submitting}
+            className="px-6"
+          >
+            {submitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+            {submitting ? "Subscribing…" : "Add to My Events"}
+          </Button>
+        </div>
       )}
     </div>
   );

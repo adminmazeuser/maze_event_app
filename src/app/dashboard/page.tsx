@@ -22,6 +22,7 @@ import {
   Legend,
   Tooltip,
 } from "recharts";
+import { getUserFromCookie } from "@/lib/getUserFromCookie";
 interface DashboardStats {
   totalEvents: number;
   activeEvents: number;
@@ -53,21 +54,7 @@ interface UserData {
 }
 
 // Helper to get user data from cookie
-function getUserFromCookie(): UserData | null {
-  if (typeof document === "undefined") return null;
 
-  const cookies = document.cookie.split("; ");
-  const userCookie = cookies.find((c) => c.startsWith("mazeEvents_user="));
-
-  if (!userCookie) return null;
-
-  try {
-    const decoded = decodeURIComponent(userCookie.split("=")[1]);
-    return JSON.parse(decoded) as UserData;
-  } catch {
-    return null;
-  }
-}
 
 // Helper to check if user is admin
 function isAdminUser(user: UserData | null): boolean {

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getKamanClient } from "@/lib/kaman";
 import { createTable, getLastInsertedRow, insertIntoKDL, updateInKDL, deleteFromKDL, tableExists, TABLES } from "@/lib/kdl";
-import { getCurrentUser, getToken, getUserFromCookie } from "@/lib/auth";
+import { getToken, getCurrentUser, getUserDataFromCookie } from "@/lib/auth";
 import { decodeJWT } from "@/util";
 
 const EVENTS_TABLE = TABLES.find((table) => table.table_name === "events");
@@ -13,189 +13,217 @@ export async function GET(request: NextRequest) {
 
     /**
      * ============================================================
-     * STEP 1: PAGINATION
+     * STEP 1: QUERY PARAMS
      * ============================================================
      */
 
     const { searchParams } = new URL(request.url);
 
-    const page = parseInt(searchParams.get("page") || "1", 10);
-    const limit = parseInt(searchParams.get("limit") || "10", 10);
-
+    const page = Number(searchParams.get("page") || 1);
+    const limit = Number(searchParams.get("limit") || 10);
     const offset = (page - 1) * limit;
 
-    console.log("Pagination:", {
+    const roleParam = searchParams.get("role");
+
+    console.log({
       page,
       limit,
       offset,
+      roleParam,
     });
 
     /**
      * ============================================================
-     * STEP 2: AUTHENTICATION
+     * STEP 2: TABLE CONFIG
      * ============================================================
      */
 
-    console.log("\n[AUTH] Getting token");
+    const lakeName = process.env.KDL_LAKEHOUSE || "mazeevents";
+    const schema = EVENTS_TABLE?.schema_name || "main";
+    const table = EVENTS_TABLE?.table_name || "events";
+
+    /**
+     * ============================================================
+     * STEP 3: AUTH (OPTIONAL)
+     * ============================================================
+     */
 
     const token = await getToken();
 
-    console.log("Token Exists:", !!token);
+    let user: any = null;
+    let userId: string | number | null = null;
+    let effectiveRole: "admin" | "subscriber" | "public" = "public";
 
-    if (!token) {
-      console.error("[AUTH ERROR] Missing authentication token");
+    if (token) {
+      // Try cookie first
+      user = getUserDataFromCookie();
 
-      return NextResponse.json(
-        { error: "Authentication required" },
-        { status: 401 }
-      );
+      // Fallback to API
+      if (!user) {
+        try {
+          const kamanUser = await getKamanClient(token)
+            .users
+            .getCurrentUser() as any;
+
+          user = {
+            id: String(kamanUser.id || kamanUser.sub || ""),
+            email: kamanUser.email || "",
+            name:
+              kamanUser.name ||
+              kamanUser.username ||
+              kamanUser.firstName ||
+              "",
+            roles: Array.isArray(kamanUser.roles)
+              ? kamanUser.roles
+              : [],
+          };
+        } catch (e) {
+          console.error("Failed to fetch user:", e);
+        }
+      }
+
+      const decoded = decodeJWT(token);
+
+      userId = decoded?.id;
+
+      const roles: string[] =
+        user?.roles?.map((r: any) => r.name) || [];
+
+      const isAdmin =
+        roles.includes("Admin") ||
+        roles.includes("Client Administrator");
+
+      const isSubscriber =
+        roles.includes("Subscriber");
+
+      /**
+       * ============================================================
+       * STEP 4: EFFECTIVE ROLE
+       * ============================================================
+       */
+
+      if (roleParam) {
+        switch (roleParam) {
+          case "admin":
+          case "Client Administrator":
+            if (!isAdmin) {
+              return NextResponse.json(
+                { error: "Admin access denied" },
+                { status: 403 }
+              );
+            }
+
+            effectiveRole = "admin";
+            break;
+
+          case "subscriber":
+            if (!isSubscriber) {
+              return NextResponse.json(
+                { error: "Subscriber access denied" },
+                { status: 403 }
+              );
+            }
+
+            effectiveRole = "subscriber";
+            break;
+
+          default:
+            return NextResponse.json(
+              {
+                error: `Invalid role '${roleParam}'`,
+              },
+              { status: 400 }
+            );
+        }
+      }
     }
 
-    console.log("\n[AUTH] Decoding JWT");
-
-    const user = await getCurrentUser();
-    const decodeValue = await decodeJWT(token);
-    console.log("decodeValue",decodeValue);
-    
-    const userToken = await getToken();
-    console.log("getUserFromCookie userToken:",userToken);
-
-    console.log("getUserFromCookie User:");
-    console.log(JSON.stringify(user, null, 2));
+    console.log({
+      userId,
+      effectiveRole,
+    });
 
     /**
      * ============================================================
-     * STEP 3: ROLE CHECK
+     * STEP 5: WHERE CLAUSE
      * ============================================================
      */
 
-    const roleNames =
-      user?.roles?.map((role: any) => role.name) || [];
+    let whereClause = "";
 
-    console.log("User Roles:", roleNames);
-
-    const isAdmin =
-      roleNames.includes("Admin") ||
-      roleNames.includes("Client Administrator");
-
-    const isSubscriber =
-      roleNames.includes("Subscriber");
-
-    console.log("isAdmin:", isAdmin);
-    console.log("isSubscriber:", isSubscriber);
-
-    if (!isAdmin && !isSubscriber) {
-      console.error("[AUTH ERROR] Unauthorized role");
-
-      return NextResponse.json(
-        { error: "Unauthorized role" },
-        { status: 403 }
-      );
+    // Apply subscriber filtering ONLY when role param exists
+    if (
+      roleParam &&
+      effectiveRole === "subscriber" &&
+      userId
+    ) {
+      whereClause = `WHERE ue.user_id = ${userId}`;
     }
 
     /**
      * ============================================================
-     * STEP 4: TABLE CONFIG
+     * STEP 6: COMMON BASE QUERY
      * ============================================================
      */
 
-    const lakeName =
-      process.env.KDL_LAKEHOUSE || "mazeevents";
-
-    const schema =
-      EVENTS_TABLE?.schema_name || "main";
-
-    const table =
-      EVENTS_TABLE?.table_name || "events";
-
-    console.log("Lake:", lakeName);
-    console.log("Schema:", schema);
-    console.log("Table:", table);
+    const baseQuery = `
+      FROM "${schema}"."${table}" e
+      LEFT JOIN "${schema}"."user_events" ue
+        ON e.id = ue.event_id
+      ${whereClause}
+    `;
 
     /**
      * ============================================================
-     * STEP 5: BUILD SQL
+     * STEP 7: DATA QUERY
      * ============================================================
      */
 
-    let dataSQL = "";
-    let countSQL = "";
-
-    if (isAdmin) {
-      console.log("\n[ACCESS] Admin Access");
-
-      dataSQL = `
-        SELECT *
-        FROM "${schema}"."${table}"
-        LIMIT ${limit}
-        OFFSET ${offset}
-      `;
-
-      countSQL = `
-        SELECT COUNT(*) AS total
-        FROM "${schema}"."${table}"
-      `;
-    } else {
-      console.log("\n[ACCESS] Subscriber Access");
-
-      dataSQL = `
-        SELECT e.*
-        FROM "${schema}"."${table}" e
-        INNER JOIN "${schema}"."user_events" ue
-          ON e.id = ue.event_id
-        WHERE ue.user_id = ${user.id}
-        LIMIT ${limit}
-        OFFSET ${offset}
-      `;
-
-      countSQL = `
-        SELECT COUNT(*) AS total
-        FROM "${schema}"."${table}" e
-        INNER JOIN "${schema}"."user_events" ue
-          ON e.id = ue.event_id
-        WHERE ue.user_id = ${user.id}
-      `;
-    }
-
-    console.log("\nGenerated Data SQL:");
-    console.log(dataSQL);
-
-    console.log("\nGenerated Count SQL:");
-    console.log(countSQL);
+    const dataSQL = `
+      SELECT
+        e.*,
+        ue.user_id,
+        ue.subscribed_at
+      ${baseQuery}
+      LIMIT ${limit}
+      OFFSET ${offset}
+    `;
 
     /**
      * ============================================================
-     * STEP 6: EXECUTE QUERIES
+     * STEP 8: COUNT QUERY
      * ============================================================
      */
 
-    console.log("\n[DB] Initializing Kaman Client");
+    const countSQL = `
+      SELECT COUNT(*) AS total
+      ${baseQuery}
+    `;
 
-    const kaman = getKamanClient(token);
+    /**
+     * ============================================================
+     * STEP 9: EXECUTE QUERIES
+     * ============================================================
+     */
 
-    console.log("[DB] Executing Queries");
+    const kaman = getKamanClient(token || undefined);
 
     const [result, totalResult] = await Promise.all([
       kaman.kdl.executeSQL(dataSQL, lakeName),
       kaman.kdl.executeSQL(countSQL, lakeName),
     ]);
 
-    console.log("\nData Result:");
-    console.log(JSON.stringify(result, null, 2));
-
-    console.log("\nCount Result:");
-    console.log(JSON.stringify(totalResult, null, 2));
+    const total = Number(
+      totalResult?.data?.[0]?.total || 0
+    );
 
     /**
      * ============================================================
-     * STEP 7: RESPONSE
+     * STEP 10: RESPONSE
      * ============================================================
      */
 
-    const total =
-      Number((totalResult?.data?.[0] as any)?.total || 0);
-
-    const responsePayload = {
+    return NextResponse.json({
       data: result?.data || [],
       pagination: {
         page,
@@ -203,43 +231,30 @@ export async function GET(request: NextRequest) {
         total,
         totalPages: Math.ceil(total / limit),
       },
-    };
-
-    console.log("\n================ SUCCESS RESPONSE ================");
-    console.log(JSON.stringify(responsePayload, null, 2));
-
-    return NextResponse.json(responsePayload);
+      meta: {
+        userId,
+        effectiveRole,
+      },
+    });
 
   } catch (error: any) {
     console.error(
       "\n================ GET EVENTS ERROR ================"
     );
 
-    console.error("Error:");
     console.error(error);
-
-    console.error("Message:");
-    console.error(error?.message);
-
-    console.error("Status:");
-    console.error(error?.status);
-
-    console.error("Stack:");
-    console.error(error?.stack);
-
-    if (error?.status === 401) {
-      return NextResponse.json(
-        { error: "Authentication required" },
-        { status: 401 }
-      );
-    }
 
     return NextResponse.json(
       {
-        error: "Failed to retrieve events",
+        error:
+          error?.status === 401
+            ? "Authentication required"
+            : "Failed to retrieve events",
         details: error?.message || "Unknown error",
       },
-      { status: 500 }
+      {
+        status: error?.status || 500,
+      }
     );
   }
 }

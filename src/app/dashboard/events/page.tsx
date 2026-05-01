@@ -14,6 +14,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sh
 import { Plus, Pencil, Trash2, ExternalLink, Eye, AlertCircle, Loader2, RefreshCw, History } from "lucide-react";
 import { toast } from "sonner";
 import { cn, fetchWithAuth } from "@/lib/utils";
+import { getUserFromCookie } from "@/lib/getUserFromCookie";
 
 interface Event {
   id: string | number;
@@ -70,8 +71,17 @@ const emptyForm: { name: string; description: string; startDate: string; endDate
   name: "", description: "", startDate: "", endDate: "", location: "", sponsorsPortalLink: "", status: "Upcoming",
 };
 
+// Helper to check if user is admin
+function isAdminUser(user: any): boolean {
+  if (!user) return false;
+  const roleNames = user.roles?.map((r: any) => r.name.toLowerCase()) || [];
+  return roleNames.includes('admin') || roleNames.includes('client administrator');
+}
+
 const fetchEvents = async (page = 1, limit = 10) => {
-  const response = await fetchWithAuth(`/api/events?page=${page}&limit=${limit}`);
+  const user = getUserFromCookie();
+  const role = isAdminUser(user) ? 'admin' : 'subscriber';
+  const response = await fetchWithAuth(`/api/events?page=${page}&limit=${limit}&role=${role}`);
   if (!response.ok) {
     const errorData = await response.json();
     throw new Error(errorData.error || "Failed to fetch events");

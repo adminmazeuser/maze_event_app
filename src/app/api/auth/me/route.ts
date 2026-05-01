@@ -1,34 +1,39 @@
 import { NextResponse } from 'next/server';
 import { getCurrentUser, getToken } from '@/lib/auth';
-import { isMockMode } from '@/lib/kaman';
+import { getKamanClient } from '@/lib/kaman';
+import type { User } from '@/types';
 
 export async function GET() {
   try {
-    // const token = await getToken();
-    const token = process.env.KAMAN_TOKEN || (await getToken());
+    const token = await getToken();
 
     if (!token) {
-      return NextResponse.json(
-        { error: 'Not authenticated' },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
     }
 
-    const user = await getCurrentUser();
+    // Try cookie first
+    let user: User | null = await getCurrentUser();
 
+    // Fallback: fetch from Kaman API using the token
     if (!user) {
-      return NextResponse.json(
-        { error: 'User not found' },
-        { status: 401 }
-      );
+      try {
+        const kamanUser = await getKamanClient(token).users.getCurrentUser() as any;
+        user = {
+          id: String(kamanUser.id || kamanUser.sub || ''),
+          email: kamanUser.email || '',
+          name: kamanUser.name || kamanUser.username || kamanUser.firstName || '',
+          roles: Array.isArray(kamanUser.roles) ? kamanUser.roles : [],
+          companyId: String(kamanUser.clientId || ''),
+          companyName: kamanUser.companyName || '',
+        };
+      } catch {
+        return NextResponse.json({ error: 'User not found' }, { status: 401 });
+      }
     }
 
     return NextResponse.json({ user });
   } catch (error) {
     console.error('Auth check error:', error);
-    return NextResponse.json(
-      { error: 'Authentication check failed' },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: 'Authentication check failed' }, { status: 500 });
   }
 }

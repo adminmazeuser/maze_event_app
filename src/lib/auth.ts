@@ -5,7 +5,23 @@ import type { NextResponse } from 'next/server';
 
 const TOKEN_COOKIE = 'mazeEvents_token';
 const USER_COOKIE = 'mazeEvents_user';
-
+interface UserData {
+  id: string;
+  email: string;
+  name: string;
+  roles: Array<{
+    id: number;
+    name: string;
+    clientId: number;
+    role_resources?: Array<{
+      resource: string;
+      permission_level: number;
+      all: boolean;
+    }>;
+  }>;
+  companyId: string;
+  companyName: string;
+}
 
 export async function getToken() {
   // 1. Try cookie first
@@ -88,9 +104,15 @@ console.log("user",user);
   };
 
   response.cookies.set(TOKEN_COOKIE, token, cookieOptions);
-  response.cookies.set(USER_COOKIE, JSON.stringify(user), {
+
+  // Strip role_resources to keep the cookie under the 4KB browser limit
+  const cookieUser = {
+    ...user,
+    roles: user.roles?.map((r) => ({ id: r.id, name: r.name, clientId: r.clientId })) ?? [],
+  };
+  response.cookies.set(USER_COOKIE, JSON.stringify(cookieUser), {
     ...cookieOptions,
-    httpOnly: false, // Allow client-side access to user info
+    httpOnly: false,
   });
 }
 
@@ -102,21 +124,18 @@ export function clearAuthCookies(response: NextResponse): void {
   response.cookies.delete(USER_COOKIE);
 }
 
-export async function getUserFromCookie() {
-  const cookieStore = await cookies();
+export function getUserDataFromCookie(): UserData | null {
+  if (typeof document === "undefined") return null;
 
-  const userCookie =
-    cookieStore.get(USER_COOKIE)?.value;
-console.log("====================userCookie",userCookie);
+  const cookies = document.cookie.split("; ");
+  const userCookie = cookies.find((c) => c.startsWith("mazeEvents_user="));
 
-  if (!userCookie) {
-    return null;
-  }
+  if (!userCookie) return null;
 
   try {
-    return JSON.parse(userCookie);
-  } catch (error) {
-    console.error('Failed to parse user cookie', error);
+    const decoded = decodeURIComponent(userCookie.split("=")[1]);
+    return JSON.parse(decoded) as UserData;
+  } catch {
     return null;
   }
 }
