@@ -21,21 +21,27 @@ export async function POST(request: NextRequest) {
         id: "mock-user-1",
         email,
         name: "Demo Captain",
-        role: "admin",
+        roles: [
+          {
+            id: 1,
+            name: "admin",
+            clientId: 1,
+          },
+        ],
         companyId: "mock-company-1",
         companyName: "Demo Shipping Co.",
       };
 
-      await setAuthCookies("mock-token-12345", mockUser);
-
-      return NextResponse.json({
+      const response = NextResponse.json({
         user: mockUser,
         message: "Login successful (mock mode)",
       });
+      setAuthCookies(response, "mock-token-12345", mockUser);
+      return response;
     }
-
+const kamanToken = process.env.KAMAN_TOKEN;
     // Real Kaman authentication using connector
-    const kaman = getKamanClient();
+    const kaman = getKamanClient(kamanToken);
 
     // Step 1: If no clientId provided, verify email to get organizations
     if (!clientId) {
@@ -53,17 +59,36 @@ export async function POST(request: NextRequest) {
           verifyResult.organizations &&
           verifyResult.organizations.length > 0
         ) {
+          const mazeOrganization = verifyResult.organizations.find(
+            (org: any) => org.name === "Maze Event",
+          );
+          console.log("==============mazeOrganization",mazeOrganization);
+          
+          if (!mazeOrganization) {
+            return NextResponse.json(
+              { error: "Maze Event organization not found" },
+              { status: 400 },
+            );
+          }
+
+        
           // If only one org, try to sign in directly
-          if (verifyResult.organizations.length === 1) {
-            const signInResult = await kaman.users.signIn({
-              email,
-              password,
-              clientId: verifyResult.organizations[0].id,
-            });
+        
+             const signInResult = await kaman.users.signIn({
+            email,
+            password,
+            clientId: mazeOrganization.id,
+          });
             console.log("================signInResult   ==================");
             console.log(signInResult);
 
             console.log("================signInResult==================");
+             console.log("================signInResult.user   ==================");
+            console.log(signInResult.user);
+            console.log(signInResult.user.roles);
+
+
+            console.log("================signInResult.user==================");
 
             const token = getAccessToken(signInResult);
             console.log("================token   ==================");
@@ -78,7 +103,7 @@ export async function POST(request: NextRequest) {
                 signInResult.user.name ||
                 signInResult.user.firstName ||
                 signInResult.user.email.split("@")[0],
-              role: "viewer",
+              roles: signInResult.user.roles || [],
               companyId: String(
                 signInResult.organization?.id ||
                   verifyResult.organizations[0].id,
@@ -88,13 +113,12 @@ export async function POST(request: NextRequest) {
                 verifyResult.organizations[0].name,
             };
 
-            await setAuthCookies(token, user);
-
-            return NextResponse.json({
+            const response = NextResponse.json({
               user,
               message: "Login successful",
             });
-          }
+            setAuthCookies(response, token, user);
+            return response;
 
           // Multiple orgs - return them for user to choose
           return NextResponse.json({
@@ -128,17 +152,17 @@ export async function POST(request: NextRequest) {
           signInResult.user.name ||
           signInResult.user.firstName ||
           signInResult.user.email.split("@")[0],
-        role: "viewer",
+        roles: signInResult.user.roles || [],
         companyId: String(signInResult.organization?.id || clientId),
         companyName: signInResult.organization?.name || "Organization",
       };
 
-      await setAuthCookies(token, user);
-
-      return NextResponse.json({
+      const response = NextResponse.json({
         user,
         message: "Login successful",
       });
+      setAuthCookies(response, token, user);
+      return response;
     } catch (error) {
       console.error("Sign in error:", error);
       return NextResponse.json(

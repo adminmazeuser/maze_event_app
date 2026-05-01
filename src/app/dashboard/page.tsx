@@ -4,10 +4,24 @@ import { useEffect, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Calendar, Users, AlertTriangle, Clock, Loader2 } from "lucide-react";
+import {
+  Calendar,
+  Users,
+  AlertTriangle,
+  Clock,
+  Loader2,
+  Star,
+} from "lucide-react";
 import { cn, fetchWithAuth } from "@/lib/utils";
-import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip } from "recharts";
-
+import { useRouter } from "next/navigation";
+import {
+  PieChart,
+  Pie,
+  Cell,
+  ResponsiveContainer,
+  Legend,
+  Tooltip,
+} from "recharts";
 interface DashboardStats {
   totalEvents: number;
   activeEvents: number;
@@ -20,13 +34,62 @@ interface DashboardStats {
   events: any[];
 }
 
+interface UserData {
+  id: string;
+  email: string;
+  name: string;
+  roles: Array<{
+    id: number;
+    name: string;
+    clientId: number;
+    role_resources?: Array<{
+      resource: string;
+      permission_level: number;
+      all: boolean;
+    }>;
+  }>;
+  companyId: string;
+  companyName: string;
+}
+
+// Helper to get user data from cookie
+function getUserFromCookie(): UserData | null {
+  if (typeof document === "undefined") return null;
+
+  const cookies = document.cookie.split("; ");
+  const userCookie = cookies.find((c) => c.startsWith("mazeEvents_user="));
+
+  if (!userCookie) return null;
+
+  try {
+    const decoded = decodeURIComponent(userCookie.split("=")[1]);
+    return JSON.parse(decoded) as UserData;
+  } catch {
+    return null;
+  }
+}
+
+// Helper to check if user is admin
+function isAdminUser(user: UserData | null): boolean {
+  if (!user) return false;
+  const roleNames = user.roles?.map((r) => r.name.toLowerCase()) || [];
+  return (
+    roleNames.includes("admin") || roleNames.includes("client administrator")
+  );
+}
+
 export default function DashboardPage() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [allLogs, setAllLogs] = useState<any[] | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [user, setUser] = useState<UserData | null>(null);
+  const router = useRouter();
 
   useEffect(() => {
+    // Get user from cookie on mount
+    const userData = getUserFromCookie();
+    setUser(userData);
     fetchStats();
   }, []);
 
@@ -81,20 +144,63 @@ export default function DashboardPage() {
       : "N/A";
 
   const statCards = [
-    { label: "Total Events", value: stats.totalEvents, sub: `${stats.activeEvents} active - ${stats.upcomingEvents} upcoming`, icon: Calendar, color: "text-primary" },
-    { label: "Sponsors Tracked", value: stats.totalSponsors, sub: "Across all events", icon: Users, color: "text-primary" },
-    { label: "Changes Detected", value: stats.changedSponsors, sub: "Since last refresh", icon: AlertTriangle, color: "text-destructive" },
-    { label: "Last Refreshed", value: lastScrape, sub: "Every 6 hours", icon: Clock, color: "text-primary" },
+    {
+      label: "Total Events",
+      value: stats.totalEvents,
+      sub: `${stats.activeEvents} active - ${stats.upcomingEvents} upcoming`,
+      icon: Calendar,
+      color: "text-primary",
+    },
+    {
+      label: "Sponsors Tracked",
+      value: stats.totalSponsors,
+      sub: "Across all events",
+      icon: Users,
+      color: "text-primary",
+    },
+    {
+      label: "Changes Detected",
+      value: stats.changedSponsors,
+      sub: "Since last refresh",
+      icon: AlertTriangle,
+      color: "text-destructive",
+    },
+    {
+      label: "Last Refreshed",
+      value: lastScrape,
+      sub: "Every 6 hours",
+      icon: Clock,
+      color: "text-primary",
+    },
   ];
+
+  const isAdmin = isAdminUser(user);
 
   return (
     <div className="p-6 space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-foreground">Dashboard</h1>
-        <p className="text-muted-foreground">
-          System-wide overview of events, sponsors, and subscribers.
-        </p>
-      </div>
+     <div className="flex items-center justify-between">
+  <div>
+    <h1 className="text-2xl font-bold text-foreground">
+      {isAdmin
+        ? "Admin Dashboard"
+        : `Welcome back, ${user?.name || "User"}`}
+    </h1>
+
+    <p className="text-muted-foreground">
+      {isAdmin
+        ? "System-wide overview of events, sponsors, and subscribers."
+        : "Here's what's happening with your tracked events and sponsors."}
+    </p>
+  </div>
+
+  <Button className="text-base font-bold"
+  onClick={()=>{
+    router.push("/dashboard/subscribe")
+  }}>
+    <Star />
+    Upgrade Plan
+  </Button>
+</div>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         {statCards.map((s) => (
@@ -194,10 +300,12 @@ export default function DashboardPage() {
               <ResponsiveContainer width="100%" height={250}>
                 <PieChart>
                   <Pie
-                    data={Object.entries(stats.tierDistribution).map(([tier, count]) => ({
-                      name: tier,
-                      value: count,
-                    }))}
+                    data={Object.entries(stats.tierDistribution).map(
+                      ([tier, count]) => ({
+                        name: tier,
+                        value: count,
+                      }),
+                    )}
                     cx="50%"
                     cy="50%"
                     labelLine={false}
@@ -216,7 +324,10 @@ export default function DashboardPage() {
                         "#06b6d4",
                       ];
                       return (
-                        <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />
+                        <Cell
+                          key={`cell-${index}`}
+                          fill={colors[index % colors.length]}
+                        />
                       );
                     })}
                   </Pie>
@@ -226,7 +337,9 @@ export default function DashboardPage() {
               </ResponsiveContainer>
             ) : (
               <div className="flex items-center justify-center h-[300px]">
-                <p className="text-sm text-muted-foreground">No sponsor tier data available</p>
+                <p className="text-sm text-muted-foreground">
+                  No sponsor tier data available
+                </p>
               </div>
             )}
           </CardContent>

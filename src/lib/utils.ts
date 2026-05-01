@@ -13,7 +13,10 @@ export async function fetchWithAuth(
   url: string,
   options?: RequestInit
 ): Promise<Response> {
-  const res = await fetch(url, options);
+  const res = await fetch(url, {
+    ...options,
+    credentials: 'include', // Include cookies in the request
+  });
 
   if (res.status === 401) {
     // Token is invalid/expired — clear cookies and redirect to login

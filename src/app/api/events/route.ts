@@ -1,61 +1,246 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getKamanClient } from "@/lib/kaman";
 import { createTable, getLastInsertedRow, insertIntoKDL, updateInKDL, deleteFromKDL, tableExists, TABLES } from "@/lib/kdl";
-import { getToken } from "@/lib/auth";
+import { getCurrentUser, getToken, getUserFromCookie } from "@/lib/auth";
+import { decodeJWT } from "@/util";
 
 const EVENTS_TABLE = TABLES.find((table) => table.table_name === "events");
 
 // GET: Retrieve all events
 export async function GET(request: NextRequest) {
   try {
+    console.log("\n================ GET EVENTS API ================");
+
+    /**
+     * ============================================================
+     * STEP 1: PAGINATION
+     * ============================================================
+     */
+
     const { searchParams } = new URL(request.url);
+
     const page = parseInt(searchParams.get("page") || "1", 10);
     const limit = parseInt(searchParams.get("limit") || "10", 10);
+
     const offset = (page - 1) * limit;
 
-    const token = await getToken();
-
-    if (!token) {
-      console.error("Error: Missing authentication token");
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    }
-
-    const kaman = getKamanClient(token);
-    console.log("=================>kaman==========",kaman);
-    
-    const result = await kaman.kdl.query({
-      lakeName: process.env.KDL_LAKEHOUSE || "mazeevents",
-      schemaName: EVENTS_TABLE?.schema_name || "main",
-      tableName: EVENTS_TABLE?.table_name || "events",
+    console.log("Pagination:", {
+      page,
       limit,
       offset,
     });
 
-    const totalResult = await kaman.kdl.query({
-      lakeName: process.env.KDL_LAKEHOUSE || "mazeevents",
-      schemaName: EVENTS_TABLE?.schema_name || "main",
-      tableName: EVENTS_TABLE?.table_name || "events",
-      columns: ["COUNT(*) AS total"],
-    });
+    /**
+     * ============================================================
+     * STEP 2: AUTHENTICATION
+     * ============================================================
+     */
 
-    const total = (totalResult.data?.[0] as any)?.total || 0;
+    console.log("\n[AUTH] Getting token");
 
-    return NextResponse.json({
-      data: result.data || [],
+    const token = await getToken();
+
+    console.log("Token Exists:", !!token);
+
+    if (!token) {
+      console.error("[AUTH ERROR] Missing authentication token");
+
+      return NextResponse.json(
+        { error: "Authentication required" },
+        { status: 401 }
+      );
+    }
+
+    console.log("\n[AUTH] Decoding JWT");
+
+    const user = await getCurrentUser();
+    const decodeValue = await decodeJWT(token);
+    console.log("decodeValue",decodeValue);
+    
+    const userToken = await getToken();
+    console.log("getUserFromCookie userToken:",userToken);
+
+    console.log("getUserFromCookie User:");
+    console.log(JSON.stringify(user, null, 2));
+
+    /**
+     * ============================================================
+     * STEP 3: ROLE CHECK
+     * ============================================================
+     */
+
+    const roleNames =
+      user?.roles?.map((role: any) => role.name) || [];
+
+    console.log("User Roles:", roleNames);
+
+    const isAdmin =
+      roleNames.includes("Admin") ||
+      roleNames.includes("Client Administrator");
+
+    const isSubscriber =
+      roleNames.includes("Subscriber");
+
+    console.log("isAdmin:", isAdmin);
+    console.log("isSubscriber:", isSubscriber);
+
+    if (!isAdmin && !isSubscriber) {
+      console.error("[AUTH ERROR] Unauthorized role");
+
+      return NextResponse.json(
+        { error: "Unauthorized role" },
+        { status: 403 }
+      );
+    }
+
+    /**
+     * ============================================================
+     * STEP 4: TABLE CONFIG
+     * ============================================================
+     */
+
+    const lakeName =
+      process.env.KDL_LAKEHOUSE || "mazeevents";
+
+    const schema =
+      EVENTS_TABLE?.schema_name || "main";
+
+    const table =
+      EVENTS_TABLE?.table_name || "events";
+
+    console.log("Lake:", lakeName);
+    console.log("Schema:", schema);
+    console.log("Table:", table);
+
+    /**
+     * ============================================================
+     * STEP 5: BUILD SQL
+     * ============================================================
+     */
+
+    let dataSQL = "";
+    let countSQL = "";
+
+    if (isAdmin) {
+      console.log("\n[ACCESS] Admin Access");
+
+      dataSQL = `
+        SELECT *
+        FROM "${schema}"."${table}"
+        LIMIT ${limit}
+        OFFSET ${offset}
+      `;
+
+      countSQL = `
+        SELECT COUNT(*) AS total
+        FROM "${schema}"."${table}"
+      `;
+    } else {
+      console.log("\n[ACCESS] Subscriber Access");
+
+      dataSQL = `
+        SELECT e.*
+        FROM "${schema}"."${table}" e
+        INNER JOIN "${schema}"."user_events" ue
+          ON e.id = ue.event_id
+        WHERE ue.user_id = ${user.id}
+        LIMIT ${limit}
+        OFFSET ${offset}
+      `;
+
+      countSQL = `
+        SELECT COUNT(*) AS total
+        FROM "${schema}"."${table}" e
+        INNER JOIN "${schema}"."user_events" ue
+          ON e.id = ue.event_id
+        WHERE ue.user_id = ${user.id}
+      `;
+    }
+
+    console.log("\nGenerated Data SQL:");
+    console.log(dataSQL);
+
+    console.log("\nGenerated Count SQL:");
+    console.log(countSQL);
+
+    /**
+     * ============================================================
+     * STEP 6: EXECUTE QUERIES
+     * ============================================================
+     */
+
+    console.log("\n[DB] Initializing Kaman Client");
+
+    const kaman = getKamanClient(token);
+
+    console.log("[DB] Executing Queries");
+
+    const [result, totalResult] = await Promise.all([
+      kaman.kdl.executeSQL(dataSQL, lakeName),
+      kaman.kdl.executeSQL(countSQL, lakeName),
+    ]);
+
+    console.log("\nData Result:");
+    console.log(JSON.stringify(result, null, 2));
+
+    console.log("\nCount Result:");
+    console.log(JSON.stringify(totalResult, null, 2));
+
+    /**
+     * ============================================================
+     * STEP 7: RESPONSE
+     * ============================================================
+     */
+
+    const total =
+      Number((totalResult?.data?.[0] as any)?.total || 0);
+
+    const responsePayload = {
+      data: result?.data || [],
       pagination: {
         page,
         limit,
         total,
+        totalPages: Math.ceil(total / limit),
       },
-    });
-  } catch (error: any) {
-    console.error("Error retrieving events with pagination:", error);
+    };
 
-    if (error.status === 401) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    console.log("\n================ SUCCESS RESPONSE ================");
+    console.log(JSON.stringify(responsePayload, null, 2));
+
+    return NextResponse.json(responsePayload);
+
+  } catch (error: any) {
+    console.error(
+      "\n================ GET EVENTS ERROR ================"
+    );
+
+    console.error("Error:");
+    console.error(error);
+
+    console.error("Message:");
+    console.error(error?.message);
+
+    console.error("Status:");
+    console.error(error?.status);
+
+    console.error("Stack:");
+    console.error(error?.stack);
+
+    if (error?.status === 401) {
+      return NextResponse.json(
+        { error: "Authentication required" },
+        { status: 401 }
+      );
     }
 
-    return NextResponse.json({ error: "Failed to retrieve events" }, { status: 500 });
+    return NextResponse.json(
+      {
+        error: "Failed to retrieve events",
+        details: error?.message || "Unknown error",
+      },
+      { status: 500 }
+    );
   }
 }
 

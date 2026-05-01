@@ -24,6 +24,7 @@ function AuthPageInner() {
   const [isSignUp, setIsSignUp] = useState(defaultSignUp);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [username, setUsername] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   useEffect(() => {
@@ -38,21 +39,26 @@ function AuthPageInner() {
     try {
       setIsSubmitting(true);
       const endpoint = isSignUp ? "/api/auth/signup" : "/api/auth/login";
+
+      const payload = isSignUp
+        ? { email, password, username }
+        : { email, password };
+
       const response = await fetch(endpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(payload),
       });
 
-      const payload = (await response.json()) as { error?: string };
+      const data = (await response.json()) as { error?: string };
       if (!response.ok) {
-        toast.error(payload.error || "Authentication failed");
+        toast.error(data.error || "Authentication failed");
         return;
       }
 
-      toast.success(isSignUp ? "Account created! Welcome to Maze Events." : "Welcome back!");
+      toast.success(isSignUp ? "An invitation mail has been sent to your email. Please verify." : "Welcome back!");
       router.push("/dashboard");
     } catch {
       toast.error("Something went wrong. Please try again.");
@@ -79,10 +85,18 @@ function AuthPageInner() {
                 <Label htmlFor="email">Email</Label>
                 <Input id="email" type="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} required />
               </div>
+              {isSignUp && (
+                <div className="space-y-2">
+                  <Label htmlFor="username">Username</Label>
+                  <Input id="username" type="text" placeholder="johndoe" value={username} onChange={(e) => setUsername(e.target.value)} required />
+                </div>
+              )}
+               {!isSignUp && (
               <div className="space-y-2">
                 <Label htmlFor="password">Password</Label>
                 <Input id="password" type="password" placeholder="********" value={password} onChange={(e) => setPassword(e.target.value)} required />
               </div>
+               )}
               <Button type="submit" className="w-full" disabled={isSubmitting}>
                 {isSubmitting ? "Please wait..." : isSignUp ? "Sign Up" : "Sign In"}
               </Button>

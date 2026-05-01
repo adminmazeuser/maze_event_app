@@ -3,19 +3,23 @@ import { getToken } from '@/lib/auth';
 import { isMockMode } from '@/lib/kaman';
 import { initializeKDLTables, getKDLConfig } from '@/lib/kdl';
 import { log } from 'console';
+import { getKamanClient } from "@/lib/kaman";
+
 
 /**
  * Initialize ShipGPT application
  * - Creates KDL tables if they don't exist
  */
+const kamanToken = process.env.KAMAN_TOKEN;
 export async function POST(request: NextRequest) {
   try {
-    
+    //  const kaman: any = getKamanClient(kamanToken);
+
     const token = await getToken();
-log("===============token================");
+log("=============== init token================");
 log(token);
 
-log("===============token================");
+log("=============== in it token================");
     if (!token) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }

@@ -248,6 +248,37 @@ export const TABLES: TableDefinition[] = [
       },
     ],
   },
+  {
+  schema_name: "main",
+  table_name: "user_events",
+  table_description: "Tracks which events a subscriber has subscribed to",
+  columns: [
+    {
+      name: "id",
+      type: "INTEGER",
+      nullable: false,
+      description: "Record identifier",
+    },
+    {
+      name: "user_id",
+      type: "INTEGER",
+      nullable: false,
+      description: "FK to users table",
+    },
+    {
+      name: "event_id",
+      type: "VARCHAR",
+      nullable: false,
+      description: "FK to events table",
+    },
+    {
+      name: "subscribed_at",
+      type: "TIMESTAMP",
+      nullable: false,
+      description: "When the user subscribed to the event",
+    },
+  ],
+},
 ];
 
 /**

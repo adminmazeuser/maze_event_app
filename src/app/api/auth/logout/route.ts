@@ -3,8 +3,9 @@ import { clearAuthCookies } from '@/lib/auth';
 
 export async function POST() {
   try {
-    await clearAuthCookies();
-    return NextResponse.json({ message: 'Logged out successfully' });
+    const response = NextResponse.json({ message: 'Logged out successfully' });
+    clearAuthCookies(response);
+    return response;
   } catch (error) {
     console.error('Logout error:', error);
     return NextResponse.json(
