@@ -4,8 +4,16 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { fetchWithAuth } from "@/lib/utils";
-import { CalendarCheck2, Loader2, Search, X } from "lucide-react";
+import { CalendarCheck2, Loader2, Search, X, AlertCircle } from "lucide-react";
 import { fetchEventsApiforSubscribe } from "@/lib/api";
 import { getUserFromCookie } from "@/lib/getUserFromCookie";
 import { ViewToggle } from "@/components/events/ViewToggle";
@@ -28,6 +36,10 @@ export default function SubscribePage() {
   const [selected, setSelected] = useState<Set<string | number>>(new Set());
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+
+  // Confirmation modal
+  const [pendingEventId, setPendingEventId] = useState<string | number | null>(null);
+  const [isAdding, setIsAdding] = useState(true);
 
   // Filters
   const [search, setSearch] = useState("");
@@ -74,16 +86,34 @@ export default function SubscribePage() {
   };
 
   const handleCheck = (id: string | number) => {
+    const isCurrentlySelected = selected.has(id);
+    setPendingEventId(id);
+    setIsAdding(!isCurrentlySelected);
+  };
+
+  const handleConfirmSubscription = () => {
+    if (pendingEventId === null) return;
+
     setSelected((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
+      if (next.has(pendingEventId)) {
+        next.delete(pendingEventId);
       } else {
-        next.add(id);
+        next.add(pendingEventId);
       }
       return next;
     });
+
+    setPendingEventId(null);
   };
+
+  const handleCancelSubscription = () => {
+    setPendingEventId(null);
+  };
+
+  const pendingEvent = pendingEventId
+    ? events.find((e) => e.id === pendingEventId)
+    : null;
 
   const filteredEvents = useMemo(() => {
     return events.filter((event) => {
@@ -158,7 +188,7 @@ export default function SubscribePage() {
           <div>
             <h1 className="text-2xl font-bold text-foreground">Subscribe to Events</h1>
             <p className="text-muted-foreground text-sm mt-0.5">
-              Browse events and add the ones you want to track to your list.
+              Browse all events and add the ones you want to track to My Events list.
             </p>
           </div>
 
@@ -342,6 +372,55 @@ export default function SubscribePage() {
           </div>
         )}
       </div>
+
+      <AlertDialog open={pendingEventId !== null} onOpenChange={(open) => {
+        if (!open) handleCancelSubscription();
+      }}>
+        <AlertDialogContent>
+          <div className="flex gap-3">
+            <AlertCircle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
+            <div className="flex-1">
+              <AlertDialogTitle className="text-base">
+                {isAdding ? "Confirm Event Subscription" : "Confirm Unsubscribe"}
+              </AlertDialogTitle>
+              <AlertDialogDescription className="mt-3 text-sm">
+                {isAdding ? (
+                  <>
+                    <p className="font-medium text-foreground mb-2">
+                      Are you sure you want to track <span className="font-semibold">{pendingEvent?.name}</span>?
+                    </p>
+                    <div className="rounded-md bg-amber-50 border border-amber-200 p-3 text-amber-800">
+                      <p className="text-xs font-medium">
+                        ⚠️ This action cannot be undone. Once selected, the event cannot be removed from your tracking list.
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="font-medium text-foreground mb-2">
+                      Are you sure you want to untrack <span className="font-semibold">{pendingEvent?.name}</span>?
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      You can re-add this event to your tracking list anytime.
+                    </p>
+                  </>
+                )}
+              </AlertDialogDescription>
+            </div>
+          </div>
+          <div className="mt-6 flex justify-end gap-3">
+            <AlertDialogCancel onClick={handleCancelSubscription}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={handleConfirmSubscription}
+              className={isAdding ? "bg-blue-600 hover:bg-blue-700" : "bg-red-600 hover:bg-red-700"}
+            >
+              {isAdding ? "Yes, Subscribe" : "Yes, Unsubscribe"}
+            </AlertDialogAction>
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

@@ -1,10 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getKamanClient } from "@/lib/kaman";
-import { createTable, getLastInsertedRow, insertIntoKDL, updateInKDL, deleteFromKDL, tableExists, TABLES } from "@/lib/kdl";
+import {
+  createTable,
+  getLastInsertedRow,
+  insertIntoKDL,
+  updateInKDL,
+  deleteFromKDL,
+  tableExists,
+  TABLES,
+} from "@/lib/kdl";
 import { getToken, getCurrentUser, getUserDataFromCookie } from "@/lib/auth";
 import { decodeJWT } from "@/util";
 
 const EVENTS_TABLE = TABLES.find((table) => table.table_name === "events");
+
+const quoteSQLString = (value: string | number | null | undefined) => {
+  if (value === null || value === undefined) {
+    return "NULL";
+  }
+
+  return `'${String(value).replace(/'/g, "''")}'`;
+};
 
 // GET: Retrieve all events
 export async function GET(request: NextRequest) {
@@ -24,12 +40,23 @@ export async function GET(request: NextRequest) {
     const offset = (page - 1) * limit;
 
     const roleParam = searchParams.get("role");
+    const tier = searchParams.get("tier");
+    const changedParam = searchParams.get("changed");
+
+    const changed =
+      changedParam?.toLowerCase() === "true"
+        ? true
+        : changedParam?.toLowerCase() === "false"
+          ? false
+          : null;
 
     console.log({
       page,
       limit,
       offset,
       roleParam,
+      tier,
+      changed,
     });
 
     /**
@@ -49,6 +76,7 @@ export async function GET(request: NextRequest) {
      */
 
     const token = await getToken();
+    console.log("Token===============>", token);
 
     let user: any = null;
     let userId: string | number | null = null;
@@ -56,45 +84,35 @@ export async function GET(request: NextRequest) {
 
     if (token) {
       // Try cookie first
-      user = getUserDataFromCookie();
 
       // Fallback to API
-      if (!user) {
-        try {
-          const kamanUser = await getKamanClient(token)
-            .users
-            .getCurrentUser() as any;
-    console.log("kamanuser=====================>",kamanUser)
-          user = {
-            id: String(kamanUser.id || kamanUser.sub || ""),
-            email: kamanUser.email || "",
-            name:
-              kamanUser.name ||
-              kamanUser.username ||
-              kamanUser.firstName ||
-              "",
-            roles: Array.isArray(kamanUser.roles)
-              ? kamanUser.roles
-              : [],
-          };
-        } catch (e) {
-          console.error("Failed to fetch user:", e);
-        }
+
+      try {
+        const kamanUser = (await getKamanClient(
+          token,
+        ).users.getCurrentUser()) as any;
+        console.log("kamanuser=====================>", kamanUser);
+        user = {
+          id: String(kamanUser.id || kamanUser.sub || ""),
+          email: kamanUser.email || "",
+          name:
+            kamanUser.name || kamanUser.username || kamanUser.firstName || "",
+          roles: Array.isArray(kamanUser.roles) ? kamanUser.roles : [],
+        };
+      } catch (e) {
+        console.error("Failed to fetch user:", e);
       }
 
       const decoded = decodeJWT(token);
 
       userId = decoded?.id;
 
-      const roles: string[] =
-        user?.roles?.map((r: any) => r.name) || [];
+      const roles: string[] = user?.roles?.map((r: any) => r.name) || [];
 
       const isAdmin =
-        roles.includes("Admin") ||
-        roles.includes("Client Administrator");
+        roles.includes("Admin") || roles.includes("Client Administrator");
 
-      const isSubscriber =
-        roles.includes("Subscriber");
+      const isSubscriber = roles.includes("Subscriber");
 
       /**
        * ============================================================
@@ -109,7 +127,7 @@ export async function GET(request: NextRequest) {
             if (!isAdmin) {
               return NextResponse.json(
                 { error: "Admin access denied" },
-                { status: 403 }
+                { status: 403 },
               );
             }
 
@@ -120,7 +138,7 @@ export async function GET(request: NextRequest) {
             if (!isSubscriber) {
               return NextResponse.json(
                 { error: "Subscriber access denied" },
-                { status: 403 }
+                { status: 403 },
               );
             }
 
@@ -132,7 +150,7 @@ export async function GET(request: NextRequest) {
               {
                 error: `Invalid role '${roleParam}'`,
               },
-              { status: 400 }
+              { status: 400 },
             );
         }
       }
@@ -143,88 +161,307 @@ export async function GET(request: NextRequest) {
       effectiveRole,
     });
 
+    const kaman = getKamanClient(token || undefined);
+
     /**
      * ============================================================
-     * STEP 5: WHERE CLAUSE
+     * SUBSCRIBER FLOW: Paginated Sponsors with Event Details
      * ============================================================
      */
+    if (effectiveRole === "subscriber" && userId) {
+      // Step 1: Fetch subscriber's event IDs
+      const subscriberEventsSQL = `
+        SELECT DISTINCT event_id
+        FROM "${schema}"."user_events"
+        WHERE user_id = ${userId}
+      `;
 
-    let whereClause = "";
+      console.log(
+        "[Sponsors API] Fetching subscriber events with SQL:",
+        subscriberEventsSQL,
+      );
 
-    // Apply subscriber filtering ONLY when role param exists
-    if (
-      roleParam &&
-      effectiveRole === "subscriber" &&
-      userId
-    ) {
-      whereClause = `WHERE ue.user_id = ${userId}`;
+      let subscriberEventsResult;
+      try {
+        subscriberEventsResult = await kaman.kdl.executeSQL(
+          subscriberEventsSQL,
+          lakeName,
+        );
+      } catch (error) {
+        console.error(
+          "[Sponsors API] Error fetching subscriber events:",
+          error,
+        );
+        throw error;
+      }
+
+      const eventIds = ((subscriberEventsResult?.data || []) as unknown[]).map(
+        (row) => {
+          const rowData = row as Record<string, unknown>;
+          return Number(rowData.event_id);
+        },
+      );
+
+      console.log("[Sponsors API] Subscriber event IDs:", eventIds);
+
+      // Return empty if subscriber has no subscribed events
+      if (eventIds.length === 0) {
+        return NextResponse.json({
+          data: [],
+          pagination: {
+            page,
+            limit,
+            total: 0,
+            totalPages: 0,
+          },
+        });
+      }
+
+      // Step 2: Get paginated sponsors for subscriber's events
+      const eventIdPlaceholders = eventIds.join(", ");
+
+      const filters: string[] = [
+        `s.event_id IN (${eventIdPlaceholders})`,
+      ];
+
+      if (tier) {
+        filters.push(`LOWER(s.tier) LIKE LOWER('%${tier.replace(/'/g, "''")}%')`);
+      }
+
+      if (changed !== null) {
+        filters.push(`s.changed = ${changed ? "true" : "false"}`);
+      }
+
+      const whereClause = filters.length
+        ? `WHERE ${filters.join(" AND ")}`
+        : "";
+
+      const sponsorsCountSQL = `
+        SELECT COUNT(*) AS total
+        FROM "${schema}"."sponsors" s
+        ${whereClause}
+      `;
+
+      const sponsorsDataSQL = `
+        SELECT
+          s.id,
+          s.event_id,
+          s.name,
+          s.logo_url,
+          s.tier,
+          s.website_url,
+          s.changed,
+          s.created_at,
+          s.updated_at
+        FROM "${schema}"."sponsors" s
+        ${whereClause}
+        ORDER BY s.id
+        LIMIT ${limit}
+        OFFSET ${offset}
+      `;
+
+      console.log("[Sponsors API] Sponsors count SQL:", sponsorsCountSQL);
+      console.log("[Sponsors API] Sponsors data SQL:", sponsorsDataSQL);
+
+      let sponsorsCountResult, sponsorsDataResult;
+      try {
+        [sponsorsCountResult, sponsorsDataResult] = await Promise.all([
+          kaman.kdl.executeSQL(sponsorsCountSQL, lakeName),
+          kaman.kdl.executeSQL(sponsorsDataSQL, lakeName),
+        ]);
+      } catch (error: any) {
+        console.error(
+          "[Sponsors API] Error executing sponsors queries:",
+          error,
+        );
+        console.error("[Sponsors API] Error details:", {
+          message: error?.message,
+          status: error?.status,
+          body: error?.body,
+        });
+        throw error;
+      }
+
+      const totalSponsors = Number(sponsorsCountResult?.data?.[0]?.total || 0);
+      const sponsors = ((sponsorsDataResult?.data || []) as unknown[]).map(
+        (row) => row as Record<string, unknown>,
+      );
+
+      console.log("[Sponsors API] Sponsors count:", sponsors.length);
+      console.log("[Sponsors API] Page:", page);
+
+      // Step 3: Fetch related events for these sponsors
+      const sponsorEventIds = sponsors.map((s) => String(s.event_id));
+      const eventsForSponsorsSQL = `
+        SELECT
+          id,
+          name,
+          description,
+          start_date,
+          end_date,
+          location,
+          status
+        FROM "${schema}"."${table}"
+        WHERE id IN (${sponsorEventIds.map((id) => quoteSQLString(id)).join(", ")})
+      `;
+
+      const eventsForSponsorsResult = await kaman.kdl.executeSQL(
+        eventsForSponsorsSQL,
+        lakeName,
+      );
+
+      // Build event map for lookup
+      const eventMap = new Map<string, Record<string, unknown>>();
+      ((eventsForSponsorsResult?.data || []) as unknown[]).forEach((row) => {
+        const rowData = row as Record<string, unknown>;
+        eventMap.set(String(rowData.id), rowData);
+      });
+
+      // Step 4: Build response with sponsors and nested events
+      const responseData = sponsors.map((sponsor) => ({
+        id: sponsor.id,
+        user_id: userId, // add subscriber user id
+        name: sponsor.name,
+        tier: sponsor.tier,
+        logo_url: sponsor.logo_url,
+        website_url: sponsor.website_url,
+        changed: sponsor.changed,
+        created_at: sponsor.created_at,
+        updated_at: sponsor.updated_at,
+        event: {
+          ...(eventMap.get(String(sponsor.event_id)) || {}),
+          user_id: userId, // add user_id inside event object
+        },
+      }));
+
+      return NextResponse.json({
+        data: responseData,
+        pagination: {
+          page,
+          limit,
+          total: totalSponsors,
+          totalPages: Math.ceil(totalSponsors / limit),
+        },
+      });
     }
 
     /**
      * ============================================================
-     * STEP 6: COMMON BASE QUERY
+     * ADMIN/PUBLIC FLOW: Events with Nested Sponsors
      * ============================================================
      */
 
-    const baseQuery = `
+    const whereClause = "";
+
+    const dataSQL = `
+      SELECT
+        e.*,
+        ue.user_id,
+        ue.subscribed_at,
+        s.id as sponsor_id,
+        s.name as sponsor_name,
+        s.logo_url,
+        s.tier,
+        s.website_url,
+        s.changed as sponsor_changed,
+        s.created_at as sponsor_created_at,
+        s.updated_at as sponsor_updated_at
+      FROM "${schema}"."${table}" e
+      LEFT JOIN "${schema}"."user_events" ue
+        ON e.id = ue.event_id
+      LEFT JOIN "${schema}"."sponsors" s
+        ON e.id = s.event_id
+      ${whereClause}
+      ORDER BY e.id
+    `;
+
+    const countSQL = `
+      SELECT COUNT(DISTINCT e.id) AS total
       FROM "${schema}"."${table}" e
       LEFT JOIN "${schema}"."user_events" ue
         ON e.id = ue.event_id
       ${whereClause}
     `;
 
-    /**
-     * ============================================================
-     * STEP 7: DATA QUERY
-     * ============================================================
-     */
-
-    const dataSQL = `
-      SELECT
-        e.*,
-        ue.user_id,
-        ue.subscribed_at
-      ${baseQuery}
-      LIMIT ${limit}
-      OFFSET ${offset}
-    `;
-
-    /**
-     * ============================================================
-     * STEP 8: COUNT QUERY
-     * ============================================================
-     */
-
-    const countSQL = `
-      SELECT COUNT(*) AS total
-      ${baseQuery}
-    `;
-
-    /**
-     * ============================================================
-     * STEP 9: EXECUTE QUERIES
-     * ============================================================
-     */
-
-    const kaman = getKamanClient(token || undefined);
-
     const [result, totalResult] = await Promise.all([
       kaman.kdl.executeSQL(dataSQL, lakeName),
       kaman.kdl.executeSQL(countSQL, lakeName),
     ]);
 
-    const total = Number(
-      totalResult?.data?.[0]?.total || 0
-    );
+    const total = Number(totalResult?.data?.[0]?.total || 0);
 
-    /**
-     * ============================================================
-     * STEP 10: RESPONSE
-     * ============================================================
-     */
+    const eventsMap = new Map<
+      string,
+      {
+        id: unknown;
+        name: unknown;
+        description: unknown;
+        start_date: unknown;
+        end_date: unknown;
+        location: unknown;
+        sponsors_portal_link: unknown;
+        isFree: unknown;
+        status: unknown;
+        created_at: unknown;
+        user_id: unknown;
+        subscribed_at: unknown;
+        sponsors: Array<{
+          id: unknown;
+          name: unknown;
+          logo_url: unknown;
+          tier: unknown;
+          website_url: unknown;
+          changed: unknown;
+          created_at: unknown;
+          updated_at: unknown;
+        }>;
+      }
+    >();
+
+    ((result?.data || []) as unknown[]).forEach((row) => {
+      const rowData = row as Record<string, unknown>;
+      const eventId = String(rowData.id);
+
+      if (!eventsMap.has(eventId)) {
+        eventsMap.set(eventId, {
+          id: rowData.id,
+          name: rowData.name,
+          description: rowData.description,
+          start_date: rowData.start_date,
+          end_date: rowData.end_date,
+          location: rowData.location,
+          sponsors_portal_link: rowData.sponsors_portal_link,
+          isFree: rowData.isFree,
+          status: rowData.status,
+          created_at: rowData.created_at,
+          user_id: rowData.user_id,
+          subscribed_at: rowData.subscribed_at,
+          sponsors: [],
+        });
+      }
+
+      if (rowData.sponsor_id) {
+        const event = eventsMap.get(eventId);
+        if (event) {
+          event.sponsors.push({
+            id: rowData.sponsor_id,
+            name: rowData.sponsor_name,
+            logo_url: rowData.logo_url,
+            tier: rowData.tier,
+            website_url: rowData.website_url,
+            changed: rowData.sponsor_changed,
+            created_at: rowData.sponsor_created_at,
+            updated_at: rowData.sponsor_updated_at,
+          });
+        }
+      }
+    });
+
+    const allEvents = Array.from(eventsMap.values());
+    const paginatedEvents = allEvents.slice(offset, offset + limit);
 
     return NextResponse.json({
-      data: result?.data || [],
+      data: paginatedEvents,
       pagination: {
         page,
         limit,
@@ -236,11 +473,8 @@ export async function GET(request: NextRequest) {
         effectiveRole,
       },
     });
-
   } catch (error: any) {
-    console.error(
-      "\n================ GET EVENTS ERROR ================"
-    );
+    console.error("\n================ GET EVENTS ERROR ================");
 
     console.error(error);
 
@@ -254,7 +488,7 @@ export async function GET(request: NextRequest) {
       },
       {
         status: error?.status || 500,
-      }
+      },
     );
   }
 }
@@ -262,17 +496,22 @@ export async function GET(request: NextRequest) {
 // POST: Create a new event
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json());
+    const body = await request.json();
 
     if (!body.name || !body.start_date || !body.end_date || !body.status) {
-      return NextResponse.json({ error: "Missing required fields (name, start_date, end_date, status)" }, { status: 400 });
+      return NextResponse.json(
+        {
+          error: "Missing required fields (name, start_date, end_date, status)",
+        },
+        { status: 400 },
+      );
     }
 
-    const token:any = await getToken();
-    console.log(token,"===================token");
-    
+    const token: any = await getToken();
+    console.log(token, "===================token");
+
     const kaman = getKamanClient(token);
-console.log("=================>kaman==========", kaman);
+    console.log("=================>kaman==========", kaman);
     const existingEvent = await kaman.kdl.query({
       lakeName: process.env.KDL_LAKEHOUSE || "mazeevents",
       schemaName: EVENTS_TABLE?.schema_name || "main",
@@ -281,9 +520,12 @@ console.log("=================>kaman==========", kaman);
     });
 
     if (existingEvent.data.length > 0) {
-      return NextResponse.json({ error: "Event name must be unique" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Event name must be unique" },
+        { status: 400 },
+      );
     }
- try {
+    try {
       // Check if category_values table exists, create if not
       const exists = await tableExists(token, "main", "events");
       if (!exists) {
@@ -295,14 +537,19 @@ console.log("=================>kaman==========", kaman);
         }
       }
       const lakehouse = process.env.KDL_LAKEHOUSE || "mazeevents";
-      const lastRow = await getLastInsertedRow(token, lakehouse, "events", "main");
+      const lastRow = await getLastInsertedRow(
+        token,
+        lakehouse,
+        "events",
+        "main",
+      );
       console.log("==========lastrow==============");
       console.log(lastRow);
       console.log("==========lastrow==============");
 
-      
       const lastIdRaw = lastRow?.id;
-      const lastId = typeof lastIdRaw === "number" ? lastIdRaw : Number(lastIdRaw || 0);
+      const lastId =
+        typeof lastIdRaw === "number" ? lastIdRaw : Number(lastIdRaw || 0);
       const nextId = Number.isFinite(lastId) ? lastId + 1 : 1;
 
       const valueData = {
@@ -330,10 +577,12 @@ console.log("=================>kaman==========", kaman);
         { status: 500 },
       );
     }
-
   } catch (error) {
     console.error("Error creating event:", error);
-    return NextResponse.json({ error: "Failed to create event" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to create event" },
+      { status: 500 },
+    );
   }
 }
 
@@ -343,8 +592,20 @@ export async function PUT(request: NextRequest) {
     const body = await request.json();
 
     // Validate required fields
-    if (!body.id || !body.name || !body.start_date || !body.end_date || !body.status) {
-      return NextResponse.json({ error: "Missing required fields (id, name, start_date, end_date, status)" }, { status: 400 });
+    if (
+      !body.id ||
+      !body.name ||
+      !body.start_date ||
+      !body.end_date ||
+      !body.status
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Missing required fields (id, name, start_date, end_date, status)",
+        },
+        { status: 400 },
+      );
     }
 
     const token = await getToken();
@@ -374,19 +635,25 @@ export async function PUT(request: NextRequest) {
         location: body.location,
         sponsors_portal_link: body.sponsors_portal_link,
         status: body.status,
-        isFree:body.isFree,
+        isFree: body.isFree,
       },
-      `id = '${body.id}'`
+      `id = '${body.id}'`,
     );
 
     if (!success) {
-      return NextResponse.json({ error: "Failed to update event" }, { status: 500 });
+      return NextResponse.json(
+        { error: "Failed to update event" },
+        { status: 500 },
+      );
     }
 
     return NextResponse.json({ message: "Event updated successfully" });
   } catch (error) {
     console.error("Error updating event:", error);
-    return NextResponse.json({ error: "Failed to update event" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to update event" },
+      { status: 500 },
+    );
   }
 }
 
@@ -398,7 +665,10 @@ export async function DELETE(request: NextRequest) {
 
     // Validate the ID parameter
     if (!id) {
-      return NextResponse.json({ error: "Event ID is required" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Event ID is required" },
+        { status: 400 },
+      );
     }
 
     const token = await getToken();
@@ -420,16 +690,22 @@ export async function DELETE(request: NextRequest) {
     const success = await deleteFromKDL(
       token as string,
       "events",
-      `id = '${id}'`
+      `id = '${id}'`,
     );
 
     if (!success) {
-      return NextResponse.json({ error: "Failed to delete event" }, { status: 500 });
+      return NextResponse.json(
+        { error: "Failed to delete event" },
+        { status: 500 },
+      );
     }
 
     return NextResponse.json({ message: "Event deleted successfully" });
   } catch (error) {
     console.error("Error deleting event:", error);
-    return NextResponse.json({ error: "Failed to delete event" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to delete event" },
+      { status: 500 },
+    );
   }
 }
