@@ -71,6 +71,8 @@ export default function DashboardPage() {
   const [allLogs, setAllLogs] = useState<any[] | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [user, setUser] = useState<UserData | null>(null);
+  const [subscribers, setSubscribers] = useState<any[]>([]);
+  const [totalEventCount, setTotalEventCount] = useState(0);
   const router = useRouter();
 
   useEffect(() => {
@@ -78,7 +80,34 @@ export default function DashboardPage() {
     const userData = getUserFromCookie();
     setUser(userData);
     fetchStats();
+    fetchSubscribers();
+    fetchEventCount();
   }, []);
+
+  const fetchEventCount = async () => {
+    try {
+      const res = await fetchWithAuth("/api/events?page=1&limit=1");
+      if (!res.ok) throw new Error("Failed to fetch event count");
+      const data = await res.json();
+      setTotalEventCount(data.pagination?.total || 0);
+    } catch (error) {
+      console.error("Failed to load event count:", error);
+      setTotalEventCount(0);
+    }
+  };
+
+  const fetchSubscribers = async () => {
+    try {
+      const res = await fetch("/api/auth/users");
+      if (!res.ok) throw new Error("Failed to fetch subscribers");
+      const data = await res.json();
+      const usersList = Array.isArray(data) ? data : (data?.users || data?.data || []);
+      setSubscribers(usersList);
+    } catch (error) {
+      console.error("Failed to load subscribers:", error);
+      setSubscribers([]);
+    }
+  };
 
   const fetchStats = async () => {
     try {
@@ -130,34 +159,41 @@ export default function DashboardPage() {
       ? new Date(stats.recentLogs[0].scraped_at).toLocaleString()
       : "N/A";
 
+  const activeSubscribers = subscribers.filter((sub) => sub.status === "Active").length;
+  const totalSubscribers = subscribers.length;
+
   const statCards = [
     {
       label: "Total Events",
-      value: stats.totalEvents,
+      value: totalEventCount,
       sub: `${stats.activeEvents} active - ${stats.upcomingEvents} upcoming`,
       icon: Calendar,
       color: "text-primary",
+      onClick: () => router.push("/dashboard/events"),
     },
     {
-      label: "Sponsors Tracked",
+      label: "Unique Sponsors",
       value: stats.totalSponsors,
-      sub: "Across all events",
+      sub: `${stats.changedSponsors} with recent changes`,
       icon: Users,
       color: "text-primary",
+      onClick: () => router.push("/dashboard/sponsors"),
     },
     {
-      label: "Changes Detected",
-      value: stats.changedSponsors,
-      sub: "Since last refresh",
-      icon: AlertTriangle,
-      color: "text-destructive",
-    },
-    {
-      label: "Last Refreshed",
-      value: lastScrape,
-      sub: "Every 6 hours",
-      icon: Clock,
+      label: "Subscribers",
+      value: totalSubscribers,
+      sub: `${activeSubscribers} active`,
+      icon: Users,
       color: "text-primary",
+      onClick: () => router.push("/dashboard/subscribers"),
+    },
+    {
+      label: "Monthly Revenue",
+      value: "$157",
+      sub: "From 4 paid subscribers",
+      icon: AlertTriangle,
+      color: "text-primary",
+      onClick: () => router.push("/dashboard/pricing-plans"),
     },
   ];
 
@@ -165,33 +201,39 @@ export default function DashboardPage() {
 
   return (
     <div className="p-6 space-y-6">
-     <div className="flex items-center justify-between">
-  <div>
-    <h1 className="text-2xl font-bold text-foreground">
-      {isAdmin
-        ? "Admin Dashboard"
-        : `Welcome back, ${user?.name || "User"}`}
-    </h1>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-foreground">
+            {isAdmin
+              ? "Admin Dashboard"
+              : `Welcome back, ${user?.name || "User"}`}
+          </h1>
 
-    <p className="text-muted-foreground">
-      {isAdmin
-        ? "System-wide overview of events, sponsors, and subscribers."
-        : "Here's what's happening with your tracked events and sponsors."}
-    </p>
-  </div>
+          <p className="text-muted-foreground">
+            {isAdmin
+              ? "System-wide overview of events, sponsors, and subscribers."
+              : "Here's what's happening with your tracked events and sponsors."}
+          </p>
+        </div>
 
-  <Button className="text-base font-bold"
-  onClick={()=>{
-    router.push("/dashboard/subscribe")
-  }}>
-    <Star />
-    Upgrade Plan
-  </Button>
-</div>
+        <Button
+          className="text-base font-bold"
+          onClick={() => {
+            router.push("/dashboard/subscribe");
+          }}
+        >
+          <Star />
+          Upgrade Plan
+        </Button>
+      </div>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         {statCards.map((s) => (
-          <Card key={s.label}>
+          <Card 
+            key={s.label} 
+            className="hover:shadow-md cursor-pointer transition-all hover:scale-105"
+            onClick={s.onClick}
+          >
             <CardHeader className="flex flex-row items-center justify-between pb-2">
               <CardTitle className="text-sm font-medium text-muted-foreground">
                 {s.label}
@@ -337,7 +379,7 @@ export default function DashboardPage() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between">
             <CardTitle>Recent Activity</CardTitle>
-            {allLogs && (
+            {/* {allLogs && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -346,7 +388,7 @@ export default function DashboardPage() {
               >
                 Show less
               </Button>
-            )}
+            )} */}
           </CardHeader>
           <CardContent>
             {(() => {
@@ -399,7 +441,7 @@ export default function DashboardPage() {
                       </div>
                     );
                   })}
-                  {!allLogs && (
+                  {/* {!allLogs && (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -416,7 +458,7 @@ export default function DashboardPage() {
                         "Read more"
                       )}
                     </Button>
-                  )}
+                  )} */}
                 </div>
               );
             })()}
@@ -461,6 +503,7 @@ export default function DashboardPage() {
               variant="ghost"
               size="sm"
               className="w-full text-xs text-primary hover:text-primary"
+              onClick={() => router.push("/dashboard/refresh-logs")}
             >
               View All Logs →
             </Button>

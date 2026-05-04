@@ -1,6 +1,7 @@
 "use client";
 
 import { User, LogOut } from "lucide-react";
+import { useRouter } from "next/navigation";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -36,12 +37,17 @@ function getDisplayRole(roles: HeaderUserRole[]): string {
 }
 
 export function DashboardHeader({ user, onSignOut }: DashboardHeaderProps) {
+  const router = useRouter();
   const displayRole = user ? getDisplayRole(user.roles) : "Subscriber";
   const avatarLetter = user?.email?.charAt(0).toUpperCase() ?? "?";
   const displayName = user?.name || user?.email?.split("@")[0] || "User";
 
+  const handleProfileClick = () => {
+    router.push("/dashboard/profile");
+  };
+
   return (
-    <header className="h-16 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 sticky top-0 z-30 flex items-center justify-end px-6">
+    <header className="h-14 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 sticky top-0 z-30 flex items-center justify-end px-6">
       {user && (
         <DropdownMenu>
           <div className="flex items-center gap-3 rounded-xl px-3 py-2">
@@ -86,7 +92,7 @@ export function DashboardHeader({ user, onSignOut }: DashboardHeaderProps) {
               <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-widest mb-2">
                 My Account
               </p>
-              <div className="flex items-center gap-3">
+              {/* <div className="flex items-center gap-3">
                 <Avatar className="h-10 w-10 ring-2 ring-border">
                   <AvatarFallback className="bg-primary text-primary-foreground font-semibold">
                     {avatarLetter}
@@ -103,12 +109,15 @@ export function DashboardHeader({ user, onSignOut }: DashboardHeaderProps) {
                     {displayRole}
                   </span>
                 </div>
-              </div>
+              </div> */}
             </DropdownMenuLabel>
 
             <DropdownMenuSeparator className="my-1" />
 
-            <DropdownMenuItem className="flex items-center gap-2.5 rounded-lg px-3 py-2 cursor-pointer text-sm text-foreground hover:bg-accent transition-colors">
+            <DropdownMenuItem 
+              onClick={handleProfileClick}
+              className="flex items-center gap-2.5 rounded-lg px-3 py-2 cursor-pointer text-sm text-foreground hover:bg-accent transition-colors"
+            >
               <User className="h-4 w-4 text-muted-foreground" />
               Profile
             </DropdownMenuItem>
