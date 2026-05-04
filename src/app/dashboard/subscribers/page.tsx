@@ -80,7 +80,7 @@ export default function SubscribersPage() {
   ).length;
 
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-8 p-6">
       {/* Header */}
       <div className="space-y-2">
         <h1 className="text-3xl font-bold tracking-tight">Subscribers</h1>
@@ -109,7 +109,9 @@ export default function SubscribersPage() {
             <UserCheck className="h-4 w-4 text-green-600" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-green-600">{activeCount}</div>
+            <div className="text-2xl font-bold text-green-600">
+              {activeCount}
+            </div>
           </CardContent>
         </Card>
 
