@@ -5,9 +5,9 @@
  * Creates and manages tables in the shipgpt lakehouse.
  */
 
-import { getKamanClient } from './kaman';
+import { getKamanClient } from "./kaman";
 
-const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || 'maze_events';
+const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "maze_events";
 
 interface ColumnDefinition {
   name: string;
@@ -131,6 +131,12 @@ export const TABLES: TableDefinition[] = [
         description: "Link to the sponsors portal",
       },
       {
+        name: "isFree",
+        type: "BOOLEAN",
+        nullable: false,
+        description: "Event type (Free, Paid)",
+      },
+      {
         name: "status",
         type: "VARCHAR",
         nullable: false,
@@ -249,36 +255,36 @@ export const TABLES: TableDefinition[] = [
     ],
   },
   {
-  schema_name: "main",
-  table_name: "user_events",
-  table_description: "Tracks which events a subscriber has subscribed to",
-  columns: [
-    {
-      name: "id",
-      type: "INTEGER",
-      nullable: false,
-      description: "Record identifier",
-    },
-    {
-      name: "user_id",
-      type: "INTEGER",
-      nullable: false,
-      description: "FK to users table",
-    },
-    {
-      name: "event_id",
-      type: "VARCHAR",
-      nullable: false,
-      description: "FK to events table",
-    },
-    {
-      name: "subscribed_at",
-      type: "TIMESTAMP",
-      nullable: false,
-      description: "When the user subscribed to the event",
-    },
-  ],
-},
+    schema_name: "main",
+    table_name: "user_events",
+    table_description: "Tracks which events a subscriber has subscribed to",
+    columns: [
+      {
+        name: "id",
+        type: "INTEGER",
+        nullable: false,
+        description: "Record identifier",
+      },
+      {
+        name: "user_id",
+        type: "INTEGER",
+        nullable: false,
+        description: "FK to users table",
+      },
+      {
+        name: "event_id",
+        type: "VARCHAR",
+        nullable: false,
+        description: "FK to events table",
+      },
+      {
+        name: "subscribed_at",
+        type: "TIMESTAMP",
+        nullable: false,
+        description: "When the user subscribed to the event",
+      },
+    ],
+  },
 ];
 
 /**
@@ -287,10 +293,10 @@ export const TABLES: TableDefinition[] = [
 function generateCreateTableSQL(table: TableDefinition): string {
   const columnDefs = table.columns
     .map((col) => {
-      const nullable = col.nullable === false ? ' NOT NULL' : '';
+      const nullable = col.nullable === false ? " NOT NULL" : "";
       return `  "${col.name}" ${col.type}${nullable}`;
     })
-    .join(',\n');
+    .join(",\n");
 
   return `CREATE TABLE IF NOT EXISTS "${table.schema_name}"."${table.table_name}" (\n${columnDefs}\n)`;
 }
@@ -333,11 +339,20 @@ async function getExistingColumns(
  * - Type mismatches are altered
  * - Nullability mismatches are altered
  */
-export async function syncTableSchema(token: string, table: TableDefinition): Promise<boolean> {
+export async function syncTableSchema(
+  token: string,
+  table: TableDefinition,
+): Promise<boolean> {
   try {
     const kaman = getKamanClient(token);
-    const existingColumns = await getExistingColumns(token, table.schema_name, table.table_name);
-    const existingByName = new Map(existingColumns.map((col) => [col.name.toLowerCase(), col]));
+    const existingColumns = await getExistingColumns(
+      token,
+      table.schema_name,
+      table.table_name,
+    );
+    const existingByName = new Map(
+      existingColumns.map((col) => [col.name.toLowerCase(), col]),
+    );
     let changedCount = 0;
 
     for (const expected of table.columns) {
@@ -348,7 +363,9 @@ export async function syncTableSchema(token: string, table: TableDefinition): Pr
         const addSql = `ALTER TABLE "${table.schema_name}"."${table.table_name}" ADD COLUMN "${expected.name}" ${expected.type}${nullableSql}`;
         await kaman.kdl.executeSQL(addSql, KDL_LAKEHOUSE);
         changedCount += 1;
-        console.log(`[KDL] Added missing column ${table.schema_name}.${table.table_name}.${expected.name}`);
+        console.log(
+          `[KDL] Added missing column ${table.schema_name}.${table.table_name}.${expected.name}`,
+        );
         continue;
       }
 
@@ -376,14 +393,21 @@ export async function syncTableSchema(token: string, table: TableDefinition): Pr
     }
 
     if (changedCount === 0) {
-      console.log(`[KDL] Schema already in sync for ${table.schema_name}.${table.table_name}`);
+      console.log(
+        `[KDL] Schema already in sync for ${table.schema_name}.${table.table_name}`,
+      );
     } else {
-      console.log(`[KDL] Schema sync complete for ${table.schema_name}.${table.table_name}: ${changedCount} change(s)`);
+      console.log(
+        `[KDL] Schema sync complete for ${table.schema_name}.${table.table_name}: ${changedCount} change(s)`,
+      );
     }
 
     return true;
   } catch (error) {
-    console.error(`[KDL] Schema sync error for ${table.schema_name}.${table.table_name}:`, error);
+    console.error(
+      `[KDL] Schema sync error for ${table.schema_name}.${table.table_name}:`,
+      error,
+    );
     return false;
   }
 }
@@ -391,13 +415,20 @@ export async function syncTableSchema(token: string, table: TableDefinition): Pr
 /**
  * Check if a table exists using the kaman-connector KDL client
  */
-export async function tableExists(token: string, schemaName: string, tableName: string): Promise<boolean> {
+export async function tableExists(
+  token: string,
+  schemaName: string,
+  tableName: string,
+): Promise<boolean> {
   try {
     const kaman = getKamanClient(token);
     const tables = await kaman.kdl.listTables(KDL_LAKEHOUSE, schemaName);
     return tables.some((t) => t.name === tableName);
   } catch (error) {
-    console.log(`[KDL] Could not check table existence for ${schemaName}.${tableName}:`, error);
+    console.log(
+      `[KDL] Could not check table existence for ${schemaName}.${tableName}:`,
+      error,
+    );
     return false;
   }
 }
@@ -405,13 +436,20 @@ export async function tableExists(token: string, schemaName: string, tableName: 
 /**
  * Create a table via SQL
  */
-export async function createTable(token: string, table: TableDefinition): Promise<boolean> {
+export async function createTable(
+  token: string,
+  table: TableDefinition,
+): Promise<boolean> {
   try {
     const kaman = getKamanClient(token);
     const sql = generateCreateTableSQL(table);
-    console.log(`[KDL] Creating table ${table.schema_name}.${table.table_name}`);
+    console.log(
+      `[KDL] Creating table ${table.schema_name}.${table.table_name}`,
+    );
     await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
-    console.log(`[KDL] Created table: ${table.schema_name}.${table.table_name}`);
+    console.log(
+      `[KDL] Created table: ${table.schema_name}.${table.table_name}`,
+    );
     return true;
   } catch (error) {
     console.error(`[KDL] Error creating table ${table.table_name}:`, error);
@@ -428,9 +466,8 @@ export async function initializeKDLTables(token: string): Promise<{
   existing: string[];
   errors: string[];
 }> {
-
   console.log("=================initializeKDLTables======================");
-  
+
   const created: string[] = [];
   const existing: string[] = [];
   const errors: string[] = [];
@@ -441,10 +478,16 @@ export async function initializeKDLTables(token: string): Promise<{
     const fullName = `${table.schema_name}.${table.table_name}`;
 
     try {
-      const exists = await tableExists(token, table.schema_name, table.table_name);
+      const exists = await tableExists(
+        token,
+        table.schema_name,
+        table.table_name,
+      );
 
       if (exists) {
-        console.log(`[KDL] Table ${fullName} already exists, checking schema...`);
+        console.log(
+          `[KDL] Table ${fullName} already exists, checking schema...`,
+        );
         const syncSuccess = await syncTableSchema(token, table);
         if (syncSuccess) {
           existing.push(fullName);
@@ -486,7 +529,6 @@ export function getKDLConfig() {
  * Get the last inserted row from main users table in the given database/schema.
  */
 
-
 /**
  * Query data using the kaman-connector KDL client
  */
@@ -499,7 +541,7 @@ export async function queryKDL<T = Record<string, unknown>>(
     limit?: number;
     columns?: string[];
   },
-  schemaName: string = 'main'
+  schemaName: string = "main",
 ): Promise<{ data: T[] }> {
   const kaman = getKamanClient(token);
   const result = await kaman.kdl.query({
@@ -516,7 +558,7 @@ export async function queryKDL<T = Record<string, unknown>>(
  */
 export async function executeSQL<T = Record<string, unknown>>(
   token: string,
-  sql: string
+  sql: string,
 ): Promise<{ data: T[] }> {
   const kaman = getKamanClient(token);
   const result = await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
@@ -527,8 +569,8 @@ export async function executeSQL<T = Record<string, unknown>>(
  * Format a row value for SQL
  */
 function formatSQLValue(val: SQLPrimitive): string {
-  if (val === null || val === undefined) return 'NULL';
-  if (typeof val === 'string') return `'${val.replace(/'/g, "''")}'`;
+  if (val === null || val === undefined) return "NULL";
+  if (typeof val === "string") return `'${val.replace(/'/g, "''")}'`;
   if (val instanceof Date) return `'${val.toISOString()}'`;
   return String(val);
 }
@@ -540,11 +582,13 @@ export async function insertIntoKDL(
   token: string | undefined,
   tableName: string,
   data: SQLRow[],
-  schemaName: string = 'main'
+  schemaName: string = "main",
 ): Promise<boolean> {
   if (data.length === 0) return true;
-  const baseUrl = process.env.KAMAN_API_URL || 'https://kaman.in';
-  console.log(`[KDL] insertIntoKDL: ${data.length} row(s) into ${schemaName}.${tableName} | lakehouse=${KDL_LAKEHOUSE} | baseUrl=${baseUrl} | token=${token ? token.substring(0, 8) + '...' : 'none'}`);
+  const baseUrl = process.env.KAMAN_API_URL || "https://kaman.in";
+  console.log(
+    `[KDL] insertIntoKDL: ${data.length} row(s) into ${schemaName}.${tableName} | lakehouse=${KDL_LAKEHOUSE} | baseUrl=${baseUrl} | token=${token ? token.substring(0, 8) + "..." : "none"}`,
+  );
 
   let successCount = 0;
   const kaman = getKamanClient(token);
@@ -553,24 +597,31 @@ export async function insertIntoKDL(
     const row = data[i];
     const columns = Object.keys(row);
     const values = columns.map((col) => formatSQLValue(row[col]));
-    const sql = `INSERT INTO "${schemaName}"."${tableName}" ("${columns.join('", "')}") VALUES (${values.join(', ')})`;
+    const sql = `INSERT INTO "${schemaName}"."${tableName}" ("${columns.join('", "')}") VALUES (${values.join(", ")})`;
 
     try {
-      console.log(`[KDL] INSERT [${i + 1}/${data.length}] ${tableName}: ${sql.substring(0, 200)}...`);
+      console.log(
+        `[KDL] INSERT [${i + 1}/${data.length}] ${tableName}: ${sql.substring(0, 200)}...`,
+      );
       await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
       successCount++;
       console.log(`[KDL] INSERT [${i + 1}/${data.length}] ${tableName}: OK`);
     } catch (error: any) {
-      console.error(`[KDL] INSERT [${i + 1}/${data.length}] ${tableName}: FAILED`, {
-        status: error?.status,
-        statusText: error?.statusText,
-        message: error?.message,
-        sql: sql.substring(0, 300),
-      });
+      console.error(
+        `[KDL] INSERT [${i + 1}/${data.length}] ${tableName}: FAILED`,
+        {
+          status: error?.status,
+          statusText: error?.statusText,
+          message: error?.message,
+          sql: sql.substring(0, 300),
+        },
+      );
     }
   }
 
-  console.log(`[KDL] insertIntoKDL: ${successCount}/${data.length} rows inserted into ${tableName}`);
+  console.log(
+    `[KDL] insertIntoKDL: ${successCount}/${data.length} rows inserted into ${tableName}`,
+  );
   return successCount > 0;
 }
 
@@ -583,10 +634,12 @@ export async function upsertIntoKDL(
   tableName: string,
   data: SQLRow,
   whereClause: string,
-  schemaName: string = 'main'
+  schemaName: string = "main",
 ): Promise<boolean> {
-  const baseUrl = process.env.KAMAN_API_URL || 'https://kaman.in';
-  console.log(`[KDL] upsertIntoKDL: ${schemaName}.${tableName} WHERE ${whereClause} | baseUrl=${baseUrl}`);
+  const baseUrl = process.env.KAMAN_API_URL || "https://kaman.in";
+  console.log(
+    `[KDL] upsertIntoKDL: ${schemaName}.${tableName} WHERE ${whereClause} | baseUrl=${baseUrl}`,
+  );
 
   const kaman = getKamanClient(token);
 
@@ -603,9 +656,9 @@ export async function upsertIntoKDL(
     if (existing.data && existing.data.length > 0) {
       // UPDATE
       const setClauses = Object.entries(data)
-        .filter(([col]) => col !== 'id' && col !== 'created_at') // don't update id or created_at
+        .filter(([col]) => col !== "id" && col !== "created_at") // don't update id or created_at
         .map(([col, val]) => `"${col}" = ${formatSQLValue(val)}`)
-        .join(', ');
+        .join(", ");
       const sql = `UPDATE "${schemaName}"."${tableName}" SET ${setClauses} WHERE ${whereClause}`;
       console.log(`[KDL] UPSERT (UPDATE): ${sql.substring(0, 300)}...`);
       await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
@@ -614,7 +667,7 @@ export async function upsertIntoKDL(
       // INSERT
       const columns = Object.keys(data);
       const values = columns.map((col) => formatSQLValue(data[col]));
-      const sql = `INSERT INTO "${schemaName}"."${tableName}" ("${columns.join('", "')}") VALUES (${values.join(', ')})`;
+      const sql = `INSERT INTO "${schemaName}"."${tableName}" ("${columns.join('", "')}") VALUES (${values.join(", ")})`;
       console.log(`[KDL] UPSERT (INSERT): ${sql.substring(0, 300)}...`);
       await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
       console.log(`[KDL] UPSERT (INSERT): OK`);
@@ -640,14 +693,14 @@ export async function updateInKDL(
   tableName: string,
   data: SQLRow,
   whereClause: string,
-  schemaName: string = 'main'
+  schemaName: string = "main",
 ): Promise<boolean> {
   try {
     const kaman = getKamanClient(token);
 
     const setClauses = Object.entries(data)
       .map(([col, val]) => `"${col}" = ${formatSQLValue(val)}`)
-      .join(', ');
+      .join(", ");
 
     const sql = `UPDATE "${schemaName}"."${tableName}" SET ${setClauses} WHERE ${whereClause}`;
     console.log(`[KDL] UPDATE ${tableName}: ${sql.substring(0, 300)}...`);
@@ -671,7 +724,7 @@ export async function deleteFromKDL(
   token: string,
   tableName: string,
   whereClause: string,
-  schemaName: string = 'main'
+  schemaName: string = "main",
 ): Promise<boolean> {
   try {
     const kaman = getKamanClient(token);
@@ -712,7 +765,10 @@ export async function getLastInsertedRow(
 
     return result.data[0] as unknown as SQLRow;
   } catch (error: unknown) {
-    console.error(`[KDL] getLastInsertedRow error for ${schemaName}.${tableName}:`, error);
+    console.error(
+      `[KDL] getLastInsertedRow error for ${schemaName}.${tableName}:`,
+      error,
+    );
     return null;
   }
 }

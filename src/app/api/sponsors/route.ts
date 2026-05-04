@@ -1,73 +1,392 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getKamanClient } from "@/lib/kaman";
 import { createTable, getLastInsertedRow, insertIntoKDL, updateInKDL, deleteFromKDL, tableExists, TABLES } from "@/lib/kdl";
-import { getToken } from "@/lib/auth";
+import { getToken, getUserDataFromCookie } from "@/lib/auth";
+import { decodeJWT } from "@/util";
 
 const SPONSORS_TABLE = TABLES.find((t) => t.table_name === "sponsors");
 const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 
 export async function GET(request: NextRequest) {
   try {
+    console.log("\n================ GET SPONSORS API ================");
+
+    /**
+     * ============================================================
+     * STEP 1: QUERY PARAMS
+     * ============================================================
+     */
+
+    console.log("STEP 1: Parsing query params");
+
     const { searchParams } = new URL(request.url);
+
+    console.log("Raw URL:", request.url);
+
     const page = parseInt(searchParams.get("page") || "1", 10);
+    console.log("page:", page);
+
     const limit = parseInt(searchParams.get("limit") || "100", 10);
+    console.log("limit:", limit);
+
     const offset = (page - 1) * limit;
+    console.log("offset:", offset);
+
     const eventId = searchParams.get("event_id");
+    console.log("eventId:", eventId);
+
     const tier = searchParams.get("tier");
+    console.log("tier:", tier);
+
     const changed = searchParams.get("changed");
+    console.log("changed:", changed);
+
+    /**
+     * ============================================================
+     * STEP 2: AUTH
+     * ============================================================
+     */
+
+    console.log("\nSTEP 2: Getting auth token");
 
     const token = await getToken();
+    console.log("Token:", token);
+
+    console.log("token exists:", !!token);
+
     if (!token) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+      console.log("No token found");
+
+      return NextResponse.json(
+        { error: "Authentication required" },
+        { status: 401 }
+      );
     }
+
+    /**
+     * ============================================================
+     * STEP 3: RESOLVE USER + EFFECTIVE ROLE
+     * ============================================================
+     */
+
+    console.log("\nSTEP 3: Resolving user");
+
+    let user: any = getUserDataFromCookie();
+
+    console.log("User from cookie:", user);
+
+    if (!user) {
+      console.log("User not found in cookie, fetching from Kaman API");
+
+      try {
+        const kamanUser = await getKamanClient(token)
+          .users.getCurrentUser() as any;
+
+        console.log("Kaman user response:", kamanUser);
+
+        user = {
+          id: String(kamanUser.id || kamanUser.sub || ""),
+          roles: Array.isArray(kamanUser.roles)
+            ? kamanUser.roles
+            : [],
+        };
+
+        console.log("Normalized user:", user);
+
+      } catch (e) {
+        console.error("Failed to fetch user from API:", e);
+      }
+    }
+
+    console.log("Decoding JWT");
+
+    const decoded = decodeJWT(token);
+
+    console.log("Decoded JWT:", decoded);
+
+    const userId: string | number | null =
+      decoded?.id ?? null;
+
+    console.log("Resolved userId:", userId);
+
+    const roleNames: string[] =
+      user?.roles?.map((r: any) => r.name) || [];
+
+    console.log("roleNames:", roleNames);
+
+    const isAdmin =
+      roleNames.includes("Admin") ||
+      roleNames.includes("Client Administrator");
+
+    console.log("isAdmin:", isAdmin);
+
+    const effectiveRole: "admin" | "subscriber" =
+      isAdmin ? "admin" : "subscriber";
+
+    console.log("effectiveRole:", effectiveRole);
+
+    /**
+     * ============================================================
+     * STEP 4: BUILD EXTRA FILTERS
+     * ============================================================
+     */
+
+    console.log("\nSTEP 4: Building filters");
+
+    const aliasedFilters: string[] = [];
+
+    if (eventId) {
+      aliasedFilters.push(`s.event_id = ${eventId}`);
+      console.log("Added aliased event filter");
+    }
+
+    if (tier) {
+      aliasedFilters.push(
+        `s.tier = '${tier.replace(/'/g, "''")}'`
+      );
+
+      console.log("Added aliased tier filter");
+    }
+
+    if (changed === "true") {
+      aliasedFilters.push(`s.changed = true`);
+
+      console.log("Added aliased changed=true filter");
+    }
+
+    if (changed === "false") {
+      aliasedFilters.push(`s.changed = false`);
+
+      console.log("Added aliased changed=false filter");
+    }
+
+    console.log("aliasedFilters:", aliasedFilters);
+
+    const plainFilters: string[] = [];
+
+    if (eventId) {
+      plainFilters.push(`event_id = ${eventId}`);
+
+      console.log("Added plain event filter");
+    }
+
+    if (tier) {
+      plainFilters.push(
+        `tier = '${tier.replace(/'/g, "''")}'`
+      );
+
+      console.log("Added plain tier filter");
+    }
+
+    if (changed === "true") {
+      plainFilters.push(`changed = true`);
+
+      console.log("Added plain changed=true filter");
+    }
+
+    if (changed === "false") {
+      plainFilters.push(`changed = false`);
+
+      console.log("Added plain changed=false filter");
+    }
+
+    console.log("plainFilters:", plainFilters);
 
     const kaman = getKamanClient(token);
 
-    const whereClauses: string[] = [];
-    if (eventId) whereClauses.push(`event_id = ${eventId}`);
-    if (tier) whereClauses.push(`tier = '${tier.replace(/'/g, "''")}'`);
-    if (changed === "true") whereClauses.push(`changed = true`);
-    if (changed === "false") whereClauses.push(`changed = false`);
-
-    const where = whereClauses.length > 0 ? whereClauses.join(" AND ") : undefined;
+    console.log("Kaman client initialized");
 
     let data: any[] = [];
     let total = 0;
-    try {
-      const result = await kaman.kdl.query({
-        lakeName: KDL_LAKEHOUSE,
-        schemaName: SPONSORS_TABLE?.schema_name || "main",
-        tableName: SPONSORS_TABLE?.table_name || "sponsors",
-        where,
-        limit,
-        offset,
-        orderBy: "event_id ASC, name ASC",
-      });
-      data = result.data || [];
 
-      const totalResult = await kaman.kdl.query({
-        lakeName: KDL_LAKEHOUSE,
-        schemaName: SPONSORS_TABLE?.schema_name || "main",
-        tableName: SPONSORS_TABLE?.table_name || "sponsors",
-        columns: ["COUNT(*) AS total"],
-        where,
-      });
-      total = Number((totalResult.data?.[0] as any)?.total || 0);
+    try {
+      if (effectiveRole === "admin") {
+        /**
+         * ============================================================
+         * STEP 5A: ADMIN
+         * ============================================================
+         */
+
+        console.log("\nSTEP 5A: ADMIN FLOW");
+
+        const where =
+          plainFilters.length > 0
+            ? plainFilters.join(" AND ")
+            : undefined;
+
+        console.log("Admin where clause:", where);
+
+        const [result, countResult] = await Promise.all([
+          kaman.kdl.query({
+            lakeName: KDL_LAKEHOUSE,
+            schemaName:
+              SPONSORS_TABLE?.schema_name || "main",
+            tableName:
+              SPONSORS_TABLE?.table_name || "sponsors",
+            where,
+            limit,
+            offset,
+            orderBy: "event_id ASC, name ASC",
+          }),
+
+          kaman.kdl.query({
+            lakeName: KDL_LAKEHOUSE,
+            schemaName:
+              SPONSORS_TABLE?.schema_name || "main",
+            tableName:
+              SPONSORS_TABLE?.table_name || "sponsors",
+            columns: ["COUNT(*) AS total"],
+            where,
+          }),
+        ]);
+
+        console.log("Admin sponsors result:", result);
+
+        console.log("Admin count result:", countResult);
+
+        data = result.data || [];
+
+        total = Number(
+          (countResult.data?.[0] as any)?.total || 0
+        );
+
+        console.log("Admin total:", total);
+
+      } else {
+        /**
+         * ============================================================
+         * STEP 5B: SUBSCRIBER
+         * ============================================================
+         */
+
+        console.log("\nSTEP 5B: SUBSCRIBER FLOW");
+
+        if (!userId) {
+          console.log("Missing userId");
+
+          return NextResponse.json(
+            { error: "Cannot determine user identity" },
+            { status: 401 }
+          );
+        }
+
+        const extraWhere =
+          aliasedFilters.length > 0
+            ? `AND ${aliasedFilters.join(" AND ")}`
+            : "";
+
+        console.log("extraWhere:", extraWhere);
+
+        const dataSQL = `
+          SELECT DISTINCT s.*
+          FROM "main"."sponsors" s
+          INNER JOIN "main"."user_events" ue
+            ON CAST(s.event_id AS VARCHAR) = CAST(ue.event_id AS VARCHAR)
+          WHERE ue.user_id = ${userId}
+          ${extraWhere}
+          ORDER BY s.event_id ASC, s.name ASC
+          LIMIT ${limit}
+          OFFSET ${offset}
+        `;
+
+        console.log("Subscriber data SQL:", dataSQL);
+
+        const countSQL = `
+          SELECT COUNT(DISTINCT s.id) AS total
+          FROM "main"."sponsors" s
+          INNER JOIN "main"."user_events" ue
+            ON CAST(s.event_id AS VARCHAR) = CAST(ue.event_id AS VARCHAR)
+          WHERE ue.user_id = ${userId}
+          ${extraWhere}
+        `;
+
+        console.log("Subscriber count SQL:", countSQL);
+
+        const [result, countResult] = await Promise.all([
+          kaman.kdl.executeSQL(
+            dataSQL,
+            KDL_LAKEHOUSE
+          ),
+
+          kaman.kdl.executeSQL(
+            countSQL,
+            KDL_LAKEHOUSE
+          ),
+        ]);
+
+        console.log("Subscriber sponsors result:", result);
+
+        console.log("Subscriber count result:", countResult);
+
+        data = result?.data || [];
+
+        total = Number(
+          countResult?.data?.[0]?.total || 0
+        );
+
+        console.log("Subscriber total:", total);
+      }
+
     } catch (queryError: any) {
-      // Table may not exist yet — return empty
-      console.log("Sponsors query failed (table may not exist):", queryError?.message);
+      console.error(
+        "Sponsors query failed:",
+        queryError?.message
+      );
+
+      console.error("Full query error:", queryError);
     }
+
+    /**
+     * ============================================================
+     * STEP 6: RESPONSE
+     * ============================================================
+     */
+
+    console.log("\nSTEP 6: Sending response");
+
+    console.log("Final data length:", data.length);
+
+    console.log("Final total:", total);
+
+    console.log("Response meta:", {
+      effectiveRole,
+      userId,
+    });
 
     return NextResponse.json({
       data,
-      pagination: { page, limit, total },
+      pagination: {
+        page,
+        limit,
+        total,
+      },
+      meta: {
+        effectiveRole,
+        userId,
+      },
     });
+
   } catch (error: any) {
-    console.error("Error retrieving sponsors:", error);
+    console.error(
+      "Error retrieving sponsors:",
+      error
+    );
+
     if (error.status === 401) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+      console.log("Returning 401");
+
+      return NextResponse.json(
+        { error: "Authentication required" },
+        { status: 401 }
+      );
     }
-    return NextResponse.json({ error: "Failed to retrieve sponsors" }, { status: 500 });
+
+    console.log("Returning 500");
+
+    return NextResponse.json(
+      { error: "Failed to retrieve sponsors" },
+      { status: 500 }
+    );
   }
 }
 

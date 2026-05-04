@@ -64,7 +64,7 @@ export async function GET(request: NextRequest) {
           const kamanUser = await getKamanClient(token)
             .users
             .getCurrentUser() as any;
-
+    console.log("kamanuser=====================>",kamanUser)
           user = {
             id: String(kamanUser.id || kamanUser.sub || ""),
             email: kamanUser.email || "",
@@ -314,7 +314,8 @@ console.log("=================>kaman==========", kaman);
         location: body.location,
         sponsors_portal_link: body.sponsors_portal_link,
         status: body.status,
-        created_at: new Date().toISOString()
+        created_at: new Date().toISOString(),
+        isFree: body.isFree ?? true,
       };
 
       console.log(" Creating value:", valueData);
@@ -373,6 +374,7 @@ export async function PUT(request: NextRequest) {
         location: body.location,
         sponsors_portal_link: body.sponsors_portal_link,
         status: body.status,
+        isFree:body.isFree,
       },
       `id = '${body.id}'`
     );

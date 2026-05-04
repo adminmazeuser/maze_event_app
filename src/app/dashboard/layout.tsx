@@ -29,7 +29,7 @@ const adminNavItems = [
   { to: "/dashboard", icon: BarChart3, label: "Dashboard" },
   { to: "/dashboard/events", icon: Calendar, label: "Events" },
   { to: "/dashboard/sponsors", icon: Users, label: "Sponsors" },
-  { to: "/dashboard/subscribe", icon: ShoppingCart, label: "Subscribe" },
+  // { to: "/dashboard/subscribe", icon: ShoppingCart, label: "Subscribe" },
   { to: "/dashboard/subscribers", icon: ShoppingCart, label: "Subscribers" },
   { to: "/dashboard/pricing-plans", icon: ShoppingCart, label: "Pricing Plans" },
   { to: "/dashboard/refresh-logs", icon: ShoppingCart, label: "Refresh Logs" },

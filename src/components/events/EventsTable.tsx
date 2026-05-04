@@ -11,21 +11,15 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
-import { BadgeCheck, CalendarDays, Lock, MapPin } from "lucide-react";
+import { CalendarDays, Lock, MapPin } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SubscribeEvent } from "./types";
-import { EventPagination } from "./EventPagination";
 
 interface EventsTableProps {
   events: SubscribeEvent[];
   selected: Set<string | number>;
   onCheck: (id: string | number) => void;
   loading?: boolean;
-  page: number;
-  totalPages: number;
-  totalItems?: number;
-  itemsPerPage?: number;
-  onPageChange: (page: number) => void;
 }
 
 function formatDate(dateStr?: string) {
@@ -87,19 +81,14 @@ export function EventsTable({
   selected,
   onCheck,
   loading,
-  page,
-  totalPages,
-  totalItems,
-  itemsPerPage,
-  onPageChange,
 }: EventsTableProps) {
   return (
-    <div className="space-y-4">
-      <div className="rounded-lg border overflow-hidden">
-        <div className="overflow-x-auto">
+    <div className="h-full min-h-0 flex flex-col">
+      <div className="rounded-lg border overflow-hidden flex-1 min-h-0">
+        <div className="overflow-x-auto overflow-y-auto min-h-0">
           <Table>
             <TableHeader>
-              <TableRow className="bg-muted/40 hover:bg-muted/40">
+              <TableRow className="sticky top-0 z-10 bg-background bg-opacity-95 bg-clip-padding border-b border-slate-200">
                 <TableHead className="text-left font-semibold text-foreground w-10"></TableHead>
                 <TableHead className="text-left w-72 font-semibold text-foreground">Event</TableHead>
                 <TableHead className="text-right font-semibold text-foreground whitespace-nowrap">Start Date</TableHead>
@@ -173,9 +162,6 @@ export function EventsTable({
                           <StatusBadge status={event.status} />
                         </div>
                       </TableCell>
-
-                 
-                     
                     </TableRow>
                   );
                 })
@@ -184,14 +170,6 @@ export function EventsTable({
           </Table>
         </div>
       </div>
-
-      <EventPagination
-        page={page}
-        totalPages={totalPages}
-        totalItems={totalItems}
-        itemsPerPage={itemsPerPage}
-        onPageChange={onPageChange}
-      />
     </div>
   );
 }
