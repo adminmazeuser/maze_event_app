@@ -62,7 +62,7 @@ export async function PUT(
   }
 }
 
-// DELETE /api/tiers/:id — delete a tier (and its found_tier_name mappings)
+// DELETE /api/tiers/:id — delete a tier (and its mapping_tier_name mappings)
 export async function DELETE(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> },
@@ -88,8 +88,8 @@ export async function DELETE(
       return NextResponse.json({ error: "Tier not found" }, { status: 404 });
     }
 
-    // Delete dependent found_tier_name mappings first
-    await deleteFromKDL(token, "found_tier_name", `tier_id = ${numId}`, SCHEMA);
+    // Delete dependent mapping_tier_name mappings first
+    await deleteFromKDL(token, "mapping_tier_name", `tier_id = ${numId}`, SCHEMA);
 
     // Delete the tier
     await deleteFromKDL(token, TABLE, `id = ${numId}`, SCHEMA);

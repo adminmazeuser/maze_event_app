@@ -354,7 +354,7 @@ export const TABLES: TableDefinition[] = [
   },
   {
     schema_name: "main",
-    table_name: "found_tier_name",
+    table_name: "mapping_tier_name",
     table_description: "Maps raw sponsor tier names (from scraped events) to canonical tiers",
     columns: [
       {

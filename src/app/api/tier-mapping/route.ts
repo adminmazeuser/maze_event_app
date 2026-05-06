@@ -11,7 +11,7 @@ import {
 import { getToken } from "@/lib/auth";
 
 const SCHEMA = "main";
-const TABLE = "found_tier_name";
+const TABLE = "mapping_tier_name";
 const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 const TABLE_DEF = TABLES.find((t) => t.table_name === TABLE);
 
@@ -22,7 +22,7 @@ async function ensureTable(token: string) {
   }
 }
 
-// GET /api/tier-mapping — list all found_tier_name mappings joined with tiers
+// GET /api/tier-mapping — list all mapping_tier_name mappings joined with tiers
 export async function GET() {
   try {
     const token = await getToken();
