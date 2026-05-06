@@ -28,7 +28,7 @@ interface AdminEvent {
   location: string;
   sponsors_portal_link?: string;
   sponsorsPortalLink?: string;
-  status: string;
+  status: "Active" | "Upcoming" | "Completed";
   created_at?: string;
   createdAt?: string;
   isFree?: boolean;
@@ -62,7 +62,7 @@ interface EventSponsorsSheetProps {
   logs: ScrapeLog[];
   loading: boolean;
   scrapingEventId: string | number | null;
-  onScrape: (event: AdminEvent) => void;
+  onScrape: (event: AdminEvent) => Promise<void>;
   getEventField: (evt: AdminEvent, field: string) => string;
 }
 

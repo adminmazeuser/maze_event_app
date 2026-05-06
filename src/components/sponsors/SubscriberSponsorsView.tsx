@@ -233,7 +233,7 @@ export function SubscriberSponsorsView() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  paginatedSponsors.map((sp) => {
+                  paginatedSponsors.map((sp:any) => {
                     const event = events.find(
                       (e) => String(e.id) === String(sp.event_id),
                     );
@@ -306,7 +306,7 @@ export function SubscriberSponsorsView() {
                   </CardContent>
                 </Card>
               ) : (
-                paginatedSponsors.map((sponsor) => {
+                paginatedSponsors.map((sponsor:any) => {
                   const event = events.find(
                     (e) => String(e.id) === String(sponsor.event_id),
                   );

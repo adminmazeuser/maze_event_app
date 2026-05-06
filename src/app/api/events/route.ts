@@ -608,7 +608,7 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    const token = await getToken();
+    const token:any = await getToken();
     const kaman = getKamanClient(token);
 
     // Check if the event exists
@@ -671,7 +671,7 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    const token = await getToken();
+    const token:any = await getToken();
     const kaman = getKamanClient(token);
 
     // Check if the event exists

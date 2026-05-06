@@ -77,7 +77,7 @@ export async function fetchUsers(token: string): Promise<Subscriber[]> {
     );
 
     // Handle different response formats
-    const data = response.data as KamanUsersResponse | KamanUser[] | undefined;
+    const data:any = response.data as KamanUsersResponse | KamanUser[] | undefined;
 
     let users: KamanUser[] = [];
 
@@ -113,7 +113,7 @@ export async function searchUsers(token: string, query: string): Promise<Subscri
     );
 
     // Handle different response formats
-    const data = response.data as KamanUsersResponse | KamanUser[] | undefined;
+    const data:any = response.data as KamanUsersResponse | KamanUser[] | undefined;
 
     let users: KamanUser[] = [];
 
