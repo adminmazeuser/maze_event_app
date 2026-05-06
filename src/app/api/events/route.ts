@@ -282,7 +282,7 @@ export async function GET(request: NextRequest) {
         throw error;
       }
 
-      const totalSponsors = Number(sponsorsCountResult?.data?.[0]?.total || 0);
+      const totalSponsors = Number((sponsorsCountResult?.data?.[0] as any)?.total || 0);
       const sponsors = ((sponsorsDataResult?.data || []) as unknown[]).map(
         (row) => row as Record<string, unknown>,
       );
@@ -388,7 +388,7 @@ export async function GET(request: NextRequest) {
       kaman.kdl.executeSQL(countSQL, lakeName),
     ]);
 
-    const total = Number(totalResult?.data?.[0]?.total || 0);
+    const total = Number((totalResult?.data?.[0] as any)?.total || 0);
 
     const eventsMap = new Map<
       string,

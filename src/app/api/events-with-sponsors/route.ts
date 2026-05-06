@@ -128,8 +128,8 @@ export async function GET(request: NextRequest) {
       kaman.kdl.executeSQL(countSQL, lakeName),
     ]);
 
-    const total = Number(totalResult?.data?.[0]?.total || 0);
-    const events: any[] = eventsResult?.data || [];
+    const total = Number((totalResult?.data?.[0] as any)?.total || 0);
+    const events: any = eventsResult?.data || [];
 
     /**
      * ============================================================

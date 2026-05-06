@@ -375,7 +375,7 @@ export async function GET(request: NextRequest) {
         console.log("data.length =================>",data.length);
         
 
-        total = Number(countResult?.data?.[0]?.total || 0);
+        total = Number((countResult?.data?.[0] as any)?.total || 0);
 
         console.log("Subscriber total:", total);
       }
