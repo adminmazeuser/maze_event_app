@@ -317,6 +317,74 @@ export const TABLES: TableDefinition[] = [
   },
   {
     schema_name: "main",
+    table_name: "tiers",
+    table_description: "Canonical sponsor tier definitions with monetary values",
+    columns: [
+      {
+        name: "id",
+        type: "INTEGER",
+        nullable: false,
+        description: "Tier identifier",
+      },
+      {
+        name: "tier_name",
+        type: "VARCHAR",
+        nullable: false,
+        description: "Canonical tier name (e.g. Gold, Silver, Bronze)",
+      },
+      {
+        name: "monetary_value",
+        type: "DOUBLE",
+        nullable: true,
+        description: "Monetary value of the tier in USD",
+      },
+      {
+        name: "created_at",
+        type: "TIMESTAMP",
+        nullable: false,
+        description: "Creation timestamp",
+      },
+      {
+        name: "updated_at",
+        type: "TIMESTAMP",
+        nullable: false,
+        description: "Last update timestamp",
+      },
+    ],
+  },
+  {
+    schema_name: "main",
+    table_name: "found_tier_name",
+    table_description: "Maps raw sponsor tier names (from scraped events) to canonical tiers",
+    columns: [
+      {
+        name: "id",
+        type: "INTEGER",
+        nullable: false,
+        description: "Mapping identifier",
+      },
+      {
+        name: "found_name",
+        type: "VARCHAR",
+        nullable: false,
+        description: "Raw tier name found in sponsor data",
+      },
+      {
+        name: "tier_id",
+        type: "INTEGER",
+        nullable: false,
+        description: "FK to tiers.id — the canonical tier this name maps to",
+      },
+      {
+        name: "created_at",
+        type: "TIMESTAMP",
+        nullable: false,
+        description: "Creation timestamp",
+      },
+    ],
+  },
+  {
+    schema_name: "main",
     table_name: "sponsor_mappings",
     table_description: "Maps duplicate sponsor records to a canonical sponsor record",
     columns: [
