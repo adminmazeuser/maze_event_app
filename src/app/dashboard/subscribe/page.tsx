@@ -319,14 +319,8 @@ export default function SubscribePage() {
         </div>
       </div>
 
-<<<<<<< Updated upstream
-      <div className="flex-1 flex flex-col overflow-hidden">
-        {/* Scrollable content area */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6">
-=======
       <div className="flex-1 flex flex-col overflow-hidden px-6 py-6 gap-4">
         <div className="flex-1 min-h-0 overflow-y-auto">
->>>>>>> Stashed changes
           {view === "list" ? (
             <div className="w-full">
               <EventsTable
@@ -364,47 +358,6 @@ export default function SubscribePage() {
               </div>
             </div>
           )}
-<<<<<<< Updated upstream
-        </div>
-
-        {/* Fixed pagination footer */}
-        {!loading && filteredEvents.length > 0 && (
-          <div className="flex-none border-t bg-muted/20 px-6 py-3">
-            <EventPagination
-              page={page}
-              totalPages={totalPages}
-              totalItems={filteredEvents.length}
-              itemsPerPage={ITEMS_PER_PAGE}
-              onPageChange={setPage}
-            />
-          </div>
-        )}
-
-        {/* Fixed action footer */}
-        {!loading && (
-          <div className="flex-none border-t px-6 py-4 bg-muted/20">
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <div className="text-sm text-muted-foreground">
-                <span className="font-semibold text-foreground">
-                  {selected.size}
-                </span>{" "}
-                event
-                {selected.size !== 1 ? "s" : ""} tracked
-                {newlySelectedCount > 0 && (
-                  <span className="ml-2 text-blue-600">
-                    (+{newlySelectedCount} new)
-                  </span>
-                )}
-              </div>
-              <Button
-                onClick={handleAddToMyEvents}
-                disabled={newlySelectedCount === 0 || submitting}
-                className="px-6"
-              >
-                {submitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                {submitting ? "Subscribing…" : "Add to My Events"}
-              </Button>
-=======
 
          
         </div>
@@ -434,7 +387,6 @@ export default function SubscribePage() {
                   (+{newlySelectedCount} new)
                 </span>
               )}
->>>>>>> Stashed changes
             </div>
           </div>
         )}
@@ -458,20 +410,12 @@ export default function SubscribePage() {
               <AlertDialogDescription className="mt-3 text-sm">
                 {isAdding ? (
                   <>
-<<<<<<< Updated upstream
-                    <p className="font-medium text-foreground mb-2 break-words whitespace-normal">
-                      Are you sure you want to track{" "}
-                      <span className="font-semibold break-words">
-                        {pendingEvent?.name}?
-                      </span>
-=======
                     <p className="font-medium text-foreground mb-2">
                       Are you sure you want to track{" "}
                       <span className="font-semibold">
                         {pendingEvent?.name}
                       </span>
                       ?
->>>>>>> Stashed changes
                     </p>
                     {/* <div className="rounded-md bg-amber-50 border border-amber-200 p-3 text-amber-800">
                       <p className="text-xs font-medium">
