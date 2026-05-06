@@ -2,9 +2,18 @@ import { NextRequest, NextResponse } from "next/server";
 import { getKamanClient, isMockMode } from "@/lib/kaman";
 import { setAuthCookies } from "@/lib/auth";
 import { getAccessToken } from "@yoctotta/kaman-connector";
-import type { User } from "@/types";
 
+
+interface User {
+  id: string;
+  email: string;
+  name: string;
+  roles: any[];   // 👈 changed to any
+  companyId: string;
+  companyName: string;
+}
 export async function POST(request: NextRequest) {
+  
   try {
     const { email, password, clientId } = await request.json();
     const kamanToken = process.env.KAMAN_API_KEY;
