@@ -25,8 +25,16 @@ export function EventPagination({
   itemsPerPage,
   onPageChange,
 }: EventPaginationProps) {
-  if (totalPages <= 1) return null;
-
+  if (totalPages <= 0) return null;
+// if (totalPages <= 1 && totalItems != null && itemsPerPage != null) {
+//   return (
+//     <div className="px-1">
+//       <p className="text-sm text-muted-foreground">
+//         Showing 1–{totalItems} of {totalItems}
+//       </p>
+//     </div>
+//   );
+// }
   const pages = buildPages(page, totalPages);
 
   const from = totalItems != null && itemsPerPage != null ? Math.min((page - 1) * itemsPerPage + 1, totalItems) : null;
