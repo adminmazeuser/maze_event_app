@@ -3,7 +3,7 @@ import { fetchUsers, searchUsers } from "@/lib/services/users";
 
 export async function GET(request: NextRequest) {
   try {
-    const kamanToken = process.env.KAMAN_TOKEN;
+    const kamanToken = process.env.KAMAN_API_KEY;
     const searchQuery = request.nextUrl.searchParams.get("search");
 
     if (!kamanToken) {

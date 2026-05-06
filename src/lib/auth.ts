@@ -29,10 +29,7 @@ export async function getToken() {
 
   const cookieToken =
     cookieStore.get('mazeEvents_token')?.value;
-console.log("============cookiesStore================");
-console.log(cookieToken);
 
-console.log("============cookiesStore================");
 
   if (cookieToken) {
     return cookieToken;

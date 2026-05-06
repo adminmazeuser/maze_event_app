@@ -7,7 +7,7 @@ import type { User } from "@/types";
 export async function POST(request: NextRequest) {
   try {
     const { email, password, clientId } = await request.json();
-
+    const kamanToken = process.env.KAMAN_API_KEY;
     if (!email || !password) {
       return NextResponse.json(
         { error: "Email and password are required" },
@@ -39,7 +39,7 @@ export async function POST(request: NextRequest) {
       setAuthCookies(response, "mock-token-12345", mockUser);
       return response;
     }
-const kamanToken = process.env.KAMAN_TOKEN;
+
     // Real Kaman authentication using connector
     const kaman = getKamanClient(kamanToken);
 
@@ -62,8 +62,8 @@ const kamanToken = process.env.KAMAN_TOKEN;
           const mazeOrganization = verifyResult.organizations.find(
             (org: any) => org.name === "Maze Event",
           );
-          console.log("==============mazeOrganization",mazeOrganization);
-          
+          console.log("==============mazeOrganization", mazeOrganization);
+
           if (!mazeOrganization) {
             return NextResponse.json(
               { error: "Maze Event organization not found" },
@@ -71,54 +71,48 @@ const kamanToken = process.env.KAMAN_TOKEN;
             );
           }
 
-        
           // If only one org, try to sign in directly
-        
-             const signInResult = await kaman.users.signIn({
+
+          const signInResult = await kaman.users.signIn({
             email,
             password,
             clientId: mazeOrganization.id,
           });
-            console.log("================signInResult   ==================");
-            console.log(signInResult);
+          console.log("================signInResult   ==================");
+          console.log(signInResult);
 
-            console.log("================signInResult==================");
-             console.log("================signInResult.user   ==================");
-            console.log(signInResult.user);
-            console.log(signInResult.user.roles);
+          console.log("================signInResult==================");
+          console.log("================signInResult.user   ==================");
+          console.log(signInResult.user);
+          console.log(signInResult.user.roles);
 
+          console.log("================signInResult.user==================");
 
-            console.log("================signInResult.user==================");
+          const token = getAccessToken(signInResult);
+         
 
-            const token = getAccessToken(signInResult);
-            console.log("================token   ==================");
-            console.log(token);
-
-            console.log("================token==================");
-
-            const user: User = {
-              id: String(signInResult.user.id),
-              email: signInResult.user.email,
-              name:
-                signInResult.user.name ||
-                signInResult.user.firstName ||
-                signInResult.user.email.split("@")[0],
-              roles: signInResult.user.roles || [],
-              companyId: String(
-                signInResult.organization?.id ||
-                  verifyResult.organizations[0].id,
-              ),
-              companyName:
-                signInResult.organization?.name ||
-                verifyResult.organizations[0].name,
-            };
-
-            const response = NextResponse.json({
-              user,
-              message: "Login successful",
-            });
-            setAuthCookies(response, token, user);
-            return response;
+          const user: User = {
+            id: String(signInResult.user.id),
+            email: signInResult.user.email,
+            name:
+              signInResult.user.name ||
+              signInResult.user.firstName ||
+              signInResult.user.email.split("@")[0],
+            roles: signInResult.user.roles || [],
+            companyId: String(
+              signInResult.organization?.id || verifyResult.organizations[0].id,
+            ),
+            companyName:
+              signInResult.organization?.name ||
+              verifyResult.organizations[0].name,
+          };
+ 
+          const response = NextResponse.json({
+            user,
+            message: "Login successful",
+          });
+          setAuthCookies(response, token, user);
+          return response;
 
           // Multiple orgs - return them for user to choose
           return NextResponse.json({

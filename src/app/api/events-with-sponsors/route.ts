@@ -106,14 +106,18 @@ export async function GET(request: NextRequest) {
     `;
 
     const dataSQL = `
-      SELECT e.*, ue.user_id, ue.subscribed_at
+      SELECT DISTINCT ON (e.id)
+        e.*,
+        ue.user_id,
+        ue.subscribed_at
       ${baseQuery}
+      ORDER BY e.id, e.created_at DESC
       LIMIT ${limit}
       OFFSET ${offset}
     `;
 
     const countSQL = `
-      SELECT COUNT(*) AS total
+      SELECT COUNT(DISTINCT e.id) AS total
       ${baseQuery}
     `;
 
@@ -140,11 +144,50 @@ export async function GET(request: NextRequest) {
 
       try {
         const sponsorsResult = await kaman.kdl.executeSQL(
-          `SELECT * FROM "main"."sponsors"
-           WHERE CAST(event_id AS VARCHAR) IN (${idList})
-           ORDER BY event_id ASC, name ASC`,
-          lakeName
-        );
+  `
+  SELECT DISTINCT ON (
+    s.event_id,
+    COALESCE(s.mapped_sponsor_name, s.name)
+  )
+    s.id,
+    s.event_id,
+    s.name,
+    s.logo_url,
+    s.tier,
+    s.website_url,
+    s.changed,
+    s."linkdinUrl",
+    s."contactEmail",
+    s.mapped_sponsor_name,
+    s.created_at,
+    s.updated_at,
+
+    e.name AS event_name,
+    e.location,
+    e.start_date,
+    e.end_date,
+
+    ue.user_id,
+    ue.subscribed_at
+
+  FROM "main"."sponsors" s
+
+  INNER JOIN "main"."events" e
+    ON CAST(s.event_id AS VARCHAR) = CAST(e.id AS VARCHAR)
+
+  INNER JOIN "main"."user_events" ue
+    ON CAST(ue.event_id AS VARCHAR) = CAST(e.id AS VARCHAR)
+
+  WHERE ue.user_id = ${userId}
+
+  ORDER BY
+    s.event_id,
+    COALESCE(s.mapped_sponsor_name, s.name),
+    (s.mapped_sponsor_name IS NOT NULL) DESC,
+    s.created_at DESC
+  `,
+  lakeName
+);
         sponsors = sponsorsResult?.data || [];
       } catch (e: any) {
         console.log("Sponsors fetch failed (table may not exist):", e?.message);
@@ -159,7 +202,7 @@ export async function GET(request: NextRequest) {
      * ============================================================
      */
     return NextResponse.json({
-      data: events,
+      // data: events,
       sponsors,
       pagination: {
         page,

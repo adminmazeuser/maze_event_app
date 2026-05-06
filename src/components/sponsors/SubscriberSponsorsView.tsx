@@ -248,7 +248,7 @@ export function SubscriberSponsorsView() {
                           </div>
                         </TableCell>
                         <TableCell className="text-sm">
-                          {event?.name || `Event #${sp.event_id}`}
+                          {sp?.event_name || `Event #${sp.event_id}`}
                         </TableCell>
                         <TableCell>
                           {sp.tier ? (
@@ -392,7 +392,7 @@ export function SubscriberSponsorsView() {
                                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                                   <Calendar className="h-4 w-4" />
                                   <span>
-                                    {event?.name ||
+                                    {sponsor?.event_name ||
                                       `Event #${sponsor.event_id}`}
                                   </span>
                                 </div>

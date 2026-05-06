@@ -1,6 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getKamanClient } from "@/lib/kaman";
-import { createTable, getLastInsertedRow, insertIntoKDL, updateInKDL, deleteFromKDL, tableExists, TABLES } from "@/lib/kdl";
+import {
+  createTable,
+  getLastInsertedRow,
+  insertIntoKDL,
+  updateInKDL,
+  deleteFromKDL,
+  tableExists,
+  TABLES,
+} from "@/lib/kdl";
 import { getToken, getUserDataFromCookie } from "@/lib/auth";
 import { decodeJWT } from "@/util";
 
@@ -59,7 +67,7 @@ export async function GET(request: NextRequest) {
 
       return NextResponse.json(
         { error: "Authentication required" },
-        { status: 401 }
+        { status: 401 },
       );
     }
 
@@ -79,20 +87,18 @@ export async function GET(request: NextRequest) {
       console.log("User not found in cookie, fetching from Kaman API");
 
       try {
-        const kamanUser = await getKamanClient(token)
-          .users.getCurrentUser() as any;
+        const kamanUser = (await getKamanClient(
+          token,
+        ).users.getCurrentUser()) as any;
 
         console.log("Kaman user response:", kamanUser);
 
         user = {
           id: String(kamanUser.id || kamanUser.sub || ""),
-          roles: Array.isArray(kamanUser.roles)
-            ? kamanUser.roles
-            : [],
+          roles: Array.isArray(kamanUser.roles) ? kamanUser.roles : [],
         };
 
         console.log("Normalized user:", user);
-
       } catch (e) {
         console.error("Failed to fetch user from API:", e);
       }
@@ -104,24 +110,22 @@ export async function GET(request: NextRequest) {
 
     console.log("Decoded JWT:", decoded);
 
-    const userId: string | number | null =
-      decoded?.id ?? null;
+    const userId: string | number | null = decoded?.id ?? null;
 
     console.log("Resolved userId:", userId);
 
-    const roleNames: string[] =
-      user?.roles?.map((r: any) => r.name) || [];
+    const roleNames: string[] = user?.roles?.map((r: any) => r.name) || [];
 
     console.log("roleNames:", roleNames);
 
     const isAdmin =
-      roleNames.includes("Admin") ||
-      roleNames.includes("Client Administrator");
+      roleNames.includes("Admin") || roleNames.includes("Client Administrator");
 
     console.log("isAdmin:", isAdmin);
 
-    const effectiveRole: "admin" | "subscriber" =
-      isAdmin ? "admin" : "subscriber";
+    const effectiveRole: "admin" | "subscriber" = isAdmin
+      ? "admin"
+      : "subscriber";
 
     console.log("effectiveRole:", effectiveRole);
 
@@ -141,9 +145,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (tier) {
-      aliasedFilters.push(
-        `s.tier = '${tier.replace(/'/g, "''")}'`
-      );
+      aliasedFilters.push(`s.tier = '${tier.replace(/'/g, "''")}'`);
 
       console.log("Added aliased tier filter");
     }
@@ -171,9 +173,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (tier) {
-      plainFilters.push(
-        `tier = '${tier.replace(/'/g, "''")}'`
-      );
+      plainFilters.push(`tier = '${tier.replace(/'/g, "''")}'`);
 
       console.log("Added plain tier filter");
     }
@@ -209,35 +209,69 @@ export async function GET(request: NextRequest) {
 
         console.log("\nSTEP 5A: ADMIN FLOW");
 
-        const where =
-          plainFilters.length > 0
-            ? plainFilters.join(" AND ")
-            : undefined;
+        const aliasedAdminFilters = plainFilters.map((filter) =>
+          filter.replace(/\b(tier|changed|name|event_id|id)\b/g, "s.$1"),
+        );
 
-        console.log("Admin where clause:", where);
+        const adminWhere =
+          aliasedAdminFilters.length > 0
+            ? `WHERE ${aliasedAdminFilters.join(" AND ")}`
+            : "";
+
+        console.log("Admin where clause:", adminWhere);
+
+        const adminDataSQL = `
+  SELECT DISTINCT ON (
+    s.event_id,
+    COALESCE(s.mapped_sponsor_name, s.name)
+  )
+    s.id,
+    s.event_id,
+    s.name AS name,
+    s.name AS original_name,
+    s.logo_url,
+    s.tier,
+    s.website_url,
+    s.changed,
+    s."linkdinUrl",
+    s."contactEmail",
+    s.description,
+    s.auto_refresh,
+    s.mapped_sponsor_name,
+    s.created_at,
+    s.updated_at,
+    e.name AS event_name,
+    e.location AS event_location,
+    e.start_date AS event_start_date,
+    e.end_date AS event_end_date,
+    e.sponsors_portal_link AS event_sponsors_portal_link,
+    e.isFree AS event_isFree,
+    e.status AS event_status
+  FROM "main"."sponsors" s
+  LEFT JOIN "main"."events" e
+  ON CAST(s.event_id AS VARCHAR) = CAST(e.id AS VARCHAR)
+  ${adminWhere}
+  ORDER BY
+    s.event_id,
+    COALESCE(s.mapped_sponsor_name, s.name),
+    (s.mapped_sponsor_name IS NOT NULL) DESC,
+    s.created_at DESC
+  LIMIT ${limit}
+  OFFSET ${offset}
+`;
+
+
+
+
+        const adminCountSQL = `
+          SELECT COUNT(*) AS total
+          FROM "main"."sponsors" s
+          ${adminWhere}
+        `;
 
         const [result, countResult] = await Promise.all([
-          kaman.kdl.query({
-            lakeName: KDL_LAKEHOUSE,
-            schemaName:
-              SPONSORS_TABLE?.schema_name || "main",
-            tableName:
-              SPONSORS_TABLE?.table_name || "sponsors",
-            where,
-            limit,
-            offset,
-            orderBy: "event_id ASC, name ASC",
-          }),
-
-          kaman.kdl.query({
-            lakeName: KDL_LAKEHOUSE,
-            schemaName:
-              SPONSORS_TABLE?.schema_name || "main",
-            tableName:
-              SPONSORS_TABLE?.table_name || "sponsors",
-            columns: ["COUNT(*) AS total"],
-            where,
-          }),
+          kaman.kdl.executeSQL(adminDataSQL, KDL_LAKEHOUSE),
+          kaman.kdl.executeSQL(adminCountSQL, KDL_LAKEHOUSE),
         ]);
 
         console.log("Admin sponsors result:", result);
@@ -246,12 +280,9 @@ export async function GET(request: NextRequest) {
 
         data = result.data || [];
 
-        total = Number(
-          (countResult.data?.[0] as any)?.total || 0
-        );
+        total = Number((countResult.data?.[0] as any)?.total || 0);
 
         console.log("Admin total:", total);
-
       } else {
         /**
          * ============================================================
@@ -266,7 +297,7 @@ export async function GET(request: NextRequest) {
 
           return NextResponse.json(
             { error: "Cannot determine user identity" },
-            { status: 401 }
+            { status: 401 },
           );
         }
 
@@ -277,18 +308,46 @@ export async function GET(request: NextRequest) {
 
         console.log("extraWhere:", extraWhere);
 
-        const dataSQL = `
-          SELECT DISTINCT s.*
-          FROM "main"."sponsors" s
-          INNER JOIN "main"."user_events" ue
-            ON CAST(s.event_id AS VARCHAR) = CAST(ue.event_id AS VARCHAR)
-          WHERE ue.user_id = ${userId}
-          ${extraWhere}
-          ORDER BY s.event_id ASC, s.name ASC
-          LIMIT ${limit}
-          OFFSET ${offset}
-        `;
+      const dataSQL = `
+  SELECT DISTINCT ON (
+    s.event_id,
+    COALESCE(s.mapped_sponsor_name, s.name)
+  )
+    s.id,
+    s.event_id,
+    s.name AS name,
+    s.name AS original_name,
+    s.logo_url,
+    s.tier,
+    s.website_url,
+    s.changed,
+    s."linkdinUrl",
+    s."contactEmail",
+    s.description,
+    s.mapped_sponsor_name,
+    s.created_at,
+    s.updated_at
 
+  FROM "main"."sponsors" s
+
+  INNER JOIN "main"."user_events" ue
+    ON CAST(s.event_id AS VARCHAR) = CAST(ue.event_id AS VARCHAR)
+
+  LEFT JOIN "main"."events" e
+    ON CAST(s.event_id AS VARCHAR) = CAST(e.id AS VARCHAR)
+
+  WHERE ue.user_id = ${userId}
+  ${extraWhere}
+
+  ORDER BY
+    s.event_id,
+    COALESCE(s.mapped_sponsor_name, s.name),
+    (s.mapped_sponsor_name IS NOT NULL) DESC,
+    s.created_at DESC
+
+  LIMIT ${limit}
+  OFFSET ${offset}
+`;
         console.log("Subscriber data SQL:", dataSQL);
 
         const countSQL = `
@@ -303,15 +362,9 @@ export async function GET(request: NextRequest) {
         console.log("Subscriber count SQL:", countSQL);
 
         const [result, countResult] = await Promise.all([
-          kaman.kdl.executeSQL(
-            dataSQL,
-            KDL_LAKEHOUSE
-          ),
+          kaman.kdl.executeSQL(dataSQL, KDL_LAKEHOUSE),
 
-          kaman.kdl.executeSQL(
-            countSQL,
-            KDL_LAKEHOUSE
-          ),
+          kaman.kdl.executeSQL(countSQL, KDL_LAKEHOUSE),
         ]);
 
         console.log("Subscriber sponsors result:", result);
@@ -319,19 +372,15 @@ export async function GET(request: NextRequest) {
         console.log("Subscriber count result:", countResult);
 
         data = result?.data || [];
+        console.log("data.length =================>",data.length);
+        
 
-        total = Number(
-          countResult?.data?.[0]?.total || 0
-        );
+        total = Number(countResult?.data?.[0]?.total || 0);
 
         console.log("Subscriber total:", total);
       }
-
     } catch (queryError: any) {
-      console.error(
-        "Sponsors query failed:",
-        queryError?.message
-      );
+      console.error("Sponsors query failed:", queryError?.message);
 
       console.error("Full query error:", queryError);
     }
@@ -365,19 +414,15 @@ export async function GET(request: NextRequest) {
         userId,
       },
     });
-
   } catch (error: any) {
-    console.error(
-      "Error retrieving sponsors:",
-      error
-    );
+    console.error("Error retrieving sponsors:", error);
 
     if (error.status === 401) {
       console.log("Returning 401");
 
       return NextResponse.json(
         { error: "Authentication required" },
-        { status: 401 }
+        { status: 401 },
       );
     }
 
@@ -385,66 +430,117 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(
       { error: "Failed to retrieve sponsors" },
-      { status: 500 }
+      { status: 500 },
     );
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
+    console.log("===================sponsor create=================");
+
     const body = await request.json();
 
     if (!body.event_id || !body.name) {
-      return NextResponse.json({ error: "event_id and name are required" }, { status: 400 });
+      return NextResponse.json(
+        { error: "event_id and name are required" },
+        { status: 400 },
+      );
     }
 
     const token: any = await getToken();
+
     if (!token) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+      return NextResponse.json(
+        { error: "Authentication required" },
+        { status: 401 },
+      );
     }
 
     const exists = await tableExists(token, "main", "sponsors");
+
     if (!exists) {
       const tableDef = TABLES.find((t) => t.table_name === "sponsors");
-      if (tableDef) await createTable(token, tableDef);
+
+      if (tableDef) {
+        await createTable(token, tableDef);
+      }
     }
 
-    const lastRow = await getLastInsertedRow(token, KDL_LAKEHOUSE, "sponsors", "main");
+    const lastRow = await getLastInsertedRow(
+      token,
+      KDL_LAKEHOUSE,
+      "sponsors",
+      "main",
+    );
+
     const lastIdRaw = lastRow?.id;
-    const lastId = typeof lastIdRaw === "number" ? lastIdRaw : Number(lastIdRaw || 0);
+    console.log("=============LastIdRow==============");
+    console.log(lastIdRaw);
+    console.log("=============LastIdRow==============");
+
+    const lastId =
+      typeof lastIdRaw === "number" ? lastIdRaw : Number(lastIdRaw || 0);
+
     const nextId = Number.isFinite(lastId) ? lastId + 1 : 1;
 
     const now = new Date().toISOString();
+    console.log("======================body===================");
+    console.log(body);
+    console.log("======================body===================");
+
     const sponsorData = {
       id: nextId,
       event_id: body.event_id,
       name: body.name,
+
       logo_url: body.logo_url || null,
       tier: body.tier || null,
       website_url: body.website_url || null,
+
+      // NEW COLUMNS
+      linkdinUrl: body.linkdinUrl || null,
+      contactEmail: body.contactEmail || null,
+      description: body.description || null,
+
       changed: body.changed ?? false,
+
       created_at: now,
       updated_at: now,
     };
 
-    await insertIntoKDL(token, "sponsors", [sponsorData]);
+    const response = await insertIntoKDL(token, "sponsors", [sponsorData]);
+    console.log("===============response", response);
+
     return NextResponse.json(sponsorData, { status: 201 });
   } catch (error) {
     console.error("Error creating sponsor:", error);
-    return NextResponse.json({ error: "Failed to create sponsor" }, { status: 500 });
+
+    return NextResponse.json(
+      { error: "Failed to create sponsor" },
+      { status: 500 },
+    );
   }
 }
 
 export async function PUT(request: NextRequest) {
   try {
     const body = await request.json();
+
     if (!body.id) {
-      return NextResponse.json({ error: "Sponsor ID is required" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Sponsor ID is required" },
+        { status: 400 },
+      );
     }
 
     const token = await getToken();
+
     if (!token) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+      return NextResponse.json(
+        { error: "Authentication required" },
+        { status: 401 },
+      );
     }
 
     const kaman = getKamanClient(token);
@@ -455,6 +551,11 @@ export async function PUT(request: NextRequest) {
       tableName: "sponsors",
       where: `id = ${body.id}`,
     });
+console.log("===============existing===============")
+console.log(existing);
+console.log("===============existing===============")
+
+
 
     if (existing.data.length === 0) {
       return NextResponse.json({ error: "Sponsor not found" }, { status: 404 });
@@ -468,20 +569,112 @@ export async function PUT(request: NextRequest) {
         logo_url: body.logo_url,
         tier: body.tier,
         website_url: body.website_url,
+
+        // NEW COLUMNS
+        linkdinUrl: body.linkdinUrl,
+        contactEmail: body.contactEmail,
+        description: body.description,
+
         changed: body.changed ?? false,
+
         updated_at: new Date().toISOString(),
       },
-      `id = ${body.id}`
+      `id = ${body.id}`,
     );
 
     if (!success) {
-      return NextResponse.json({ error: "Failed to update sponsor" }, { status: 500 });
+      return NextResponse.json(
+        { error: "Failed to update sponsor" },
+        { status: 500 },
+      );
     }
 
-    return NextResponse.json({ message: "Sponsor updated successfully" });
+    return NextResponse.json({
+      message: "Sponsor updated successfully",
+    });
   } catch (error) {
     console.error("Error updating sponsor:", error);
-    return NextResponse.json({ error: "Failed to update sponsor" }, { status: 500 });
+
+    return NextResponse.json(
+      { error: "Failed to update sponsor" },
+      { status: 500 },
+    );
+  }
+}
+// PATCH: Toggle auto_refresh for a sponsor by ID
+export async function PATCH(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const { id, auto_refresh } = body;
+
+    if (!id) {
+      return NextResponse.json(
+        { error: "Sponsor ID is required" },
+        { status: 400 },
+      );
+    }
+
+    if (typeof auto_refresh !== "boolean") {
+      return NextResponse.json(
+        { error: "auto_refresh must be a boolean (true or false)" },
+        { status: 400 },
+      );
+    }
+
+    const token = await getToken();
+
+    if (!token) {
+      return NextResponse.json(
+        { error: "Authentication required" },
+        { status: 401 },
+      );
+    }
+
+    const kaman = getKamanClient(token);
+
+    // Verify sponsor exists
+    const existing = await kaman.kdl.query({
+      lakeName: KDL_LAKEHOUSE,
+      schemaName: "main",
+      tableName: "sponsors",
+      where: `id = ${id}`,
+    });
+
+    if (!existing.data || existing.data.length === 0) {
+      return NextResponse.json(
+        { error: "Sponsor not found" },
+        { status: 404 },
+      );
+    }
+
+    const success = await updateInKDL(
+      token,
+      "sponsors",
+      {
+        auto_refresh,
+        updated_at: new Date().toISOString(),
+      },
+      `id = ${id}`,
+    );
+
+    if (!success) {
+      return NextResponse.json(
+        { error: "Failed to update sponsor auto_refresh" },
+        { status: 500 },
+      );
+    }
+
+    return NextResponse.json({
+      message: `Auto-refresh ${auto_refresh ? "enabled" : "disabled"} successfully`,
+      id,
+      auto_refresh,
+    });
+  } catch (error) {
+    console.error("Error toggling auto_refresh:", error);
+    return NextResponse.json(
+      { error: "Failed to toggle auto_refresh" },
+      { status: 500 },
+    );
   }
 }
 
@@ -491,12 +684,18 @@ export async function DELETE(request: NextRequest) {
     const id = searchParams.get("id");
 
     if (!id) {
-      return NextResponse.json({ error: "Sponsor ID is required" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Sponsor ID is required" },
+        { status: 400 },
+      );
     }
 
     const token = await getToken();
     if (!token) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+      return NextResponse.json(
+        { error: "Authentication required" },
+        { status: 401 },
+      );
     }
 
     const kaman = getKamanClient(token);
@@ -515,16 +714,22 @@ export async function DELETE(request: NextRequest) {
     const success = await deleteFromKDL(
       token as string,
       "sponsors",
-      `id = ${id}`
+      `id = ${id}`,
     );
 
     if (!success) {
-      return NextResponse.json({ error: "Failed to delete sponsor" }, { status: 500 });
+      return NextResponse.json(
+        { error: "Failed to delete sponsor" },
+        { status: 500 },
+      );
     }
 
     return NextResponse.json({ message: "Sponsor deleted successfully" });
   } catch (error) {
     console.error("Error deleting sponsor:", error);
-    return NextResponse.json({ error: "Failed to delete sponsor" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to delete sponsor" },
+      { status: 500 },
+    );
   }
 }

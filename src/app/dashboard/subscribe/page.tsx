@@ -38,7 +38,9 @@ export default function SubscribePage() {
   const [submitting, setSubmitting] = useState(false);
 
   // Confirmation modal
-  const [pendingEventId, setPendingEventId] = useState<string | number | null>(null);
+  const [pendingEventId, setPendingEventId] = useState<string | number | null>(
+    null,
+  );
   const [isAdding, setIsAdding] = useState(true);
 
   // Filters
@@ -139,7 +141,7 @@ export default function SubscribePage() {
   const totalPages = Math.ceil(filteredEvents.length / ITEMS_PER_PAGE);
   const paginatedEvents = filteredEvents.slice(
     (page - 1) * ITEMS_PER_PAGE,
-    page * ITEMS_PER_PAGE
+    page * ITEMS_PER_PAGE,
   );
 
   const handleAddToMyEvents = async () => {
@@ -186,9 +188,12 @@ export default function SubscribePage() {
       <div className="sticky top-0 z-20 border-b border-slate-200 bg-background/90 backdrop-blur">
         <div className="px-6 py-6 space-y-6">
           <div>
-            <h1 className="text-2xl font-bold text-foreground">Subscribe to Events</h1>
+            <h1 className="text-2xl font-bold text-foreground">
+              Subscribe to Events
+            </h1>
             <p className="text-muted-foreground text-sm mt-0.5">
-              Browse all events and add the ones you want to track to My Events list.
+              Browse all events and add the ones you want to track to My Events
+              list.
             </p>
           </div>
 
@@ -236,7 +241,12 @@ export default function SubscribePage() {
                   }}
                 >
                   <CalendarCheck2 className="h-4 w-4" />
-                  {fromDate ? fromDate.toLocaleDateString("en-GB", { day: "2-digit", month: "short" }) : "From Date"}
+                  {fromDate
+                    ? fromDate.toLocaleDateString("en-GB", {
+                        day: "2-digit",
+                        month: "short",
+                      })
+                    : "From Date"}
                 </Button>
                 {showFromCalendar && (
                   <div className="absolute right-0 z-20 mt-2 rounded-md border bg-white shadow-lg">
@@ -263,7 +273,12 @@ export default function SubscribePage() {
                   }}
                 >
                   <CalendarCheck2 className="h-4 w-4" />
-                  {toDate ? toDate.toLocaleDateString("en-GB", { day: "2-digit", month: "short" }) : "To Date"}
+                  {toDate
+                    ? toDate.toLocaleDateString("en-GB", {
+                        day: "2-digit",
+                        month: "short",
+                      })
+                    : "To Date"}
                 </Button>
                 {showToCalendar && (
                   <div className="absolute right-0 z-20 mt-2 rounded-md border bg-white shadow-lg">
@@ -297,14 +312,16 @@ export default function SubscribePage() {
 
           {!loading && (
             <p className="text-xs text-muted-foreground">
-              {filteredEvents.length} event{filteredEvents.length !== 1 ? "s" : ""} found
+              {filteredEvents.length} event
+              {filteredEvents.length !== 1 ? "s" : ""} found
             </p>
           )}
         </div>
       </div>
 
-      <div className="flex-1 flex flex-col overflow-hidden px-6 py-6">
-        <div className="flex-1 min-h-0 overflow-y-auto">
+      <div className="flex-1 flex flex-col overflow-hidden">
+        {/* Scrollable content area */}
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6">
           {view === "list" ? (
             <EventsTable
               events={paginatedEvents}
@@ -315,90 +332,113 @@ export default function SubscribePage() {
           ) : (
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {loading
-                  ? Array.from({ length: 6 }).map((_, i) => <EventCardSkeleton key={i} />)
-                  : paginatedEvents.length === 0
-                  ? (
-                    <div className="col-span-full flex flex-col items-center gap-2 py-20 text-muted-foreground">
-                      <CalendarCheck2 className="h-10 w-10 opacity-25" />
-                      <p className="text-sm font-medium">No events found</p>
-                      <p className="text-xs opacity-70">Try adjusting your search or filters.</p>
-                    </div>
-                  )
-                  : paginatedEvents.map((event) => (
+                {loading ? (
+                  Array.from({ length: 6 }).map((_, i) => (
+                    <EventCardSkeleton key={i} />
+                  ))
+                ) : paginatedEvents.length === 0 ? (
+                  <div className="col-span-full flex flex-col items-center gap-2 py-20 text-muted-foreground">
+                    <CalendarCheck2 className="h-10 w-10 opacity-25" />
+                    <p className="text-sm font-medium">No events found</p>
+                    <p className="text-xs opacity-70">
+                      Try adjusting your search or filters.
+                    </p>
+                  </div>
+                ) : (
+                  paginatedEvents.map((event) => (
                     <EventCard
                       key={event.id}
                       event={event}
                       isSelected={selected.has(event.id)}
                       onCheck={handleCheck}
                     />
-                  ))}
+                  ))
+                )}
               </div>
-            </div>
-          )}
-
-          {!loading && filteredEvents.length > 0 && (
-            <div className="mt-4">
-              <EventPagination
-                page={page}
-                totalPages={totalPages}
-                totalItems={filteredEvents.length}
-                itemsPerPage={ITEMS_PER_PAGE}
-                onPageChange={setPage}
-              />
             </div>
           )}
         </div>
 
+        {/* Fixed pagination footer */}
+        {!loading && filteredEvents.length > 0 && (
+          <div className="flex-none border-t bg-muted/20 px-6 py-3">
+            <EventPagination
+              page={page}
+              totalPages={totalPages}
+              totalItems={filteredEvents.length}
+              itemsPerPage={ITEMS_PER_PAGE}
+              onPageChange={setPage}
+            />
+          </div>
+        )}
+
+        {/* Fixed action footer */}
         {!loading && (
-          <div className="mt-6 flex items-center justify-between rounded-lg border bg-muted/30 px-5 py-3.5">
-            <div className="text-sm text-muted-foreground">
-              <span className="font-semibold text-foreground">{selected.size}</span> event
-              {selected.size !== 1 ? "s" : ""} tracked
-              {newlySelectedCount > 0 && (
-                <span className="ml-2 text-blue-600">
-                  (+{newlySelectedCount} new)
-                </span>
-              )}
+          <div className="flex-none border-t px-6 py-4 bg-muted/20">
+            <div className="flex items-center justify-between gap-4 flex-wrap">
+              <div className="text-sm text-muted-foreground">
+                <span className="font-semibold text-foreground">
+                  {selected.size}
+                </span>{" "}
+                event
+                {selected.size !== 1 ? "s" : ""} tracked
+                {newlySelectedCount > 0 && (
+                  <span className="ml-2 text-blue-600">
+                    (+{newlySelectedCount} new)
+                  </span>
+                )}
+              </div>
+              <Button
+                onClick={handleAddToMyEvents}
+                disabled={newlySelectedCount === 0 || submitting}
+                className="px-6"
+              >
+                {submitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                {submitting ? "Subscribing…" : "Add to My Events"}
+              </Button>
             </div>
-            <Button
-              onClick={handleAddToMyEvents}
-              disabled={newlySelectedCount === 0 || submitting}
-              className="px-6"
-            >
-              {submitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-              {submitting ? "Subscribing…" : "Add to My Events"}
-            </Button>
           </div>
         )}
       </div>
 
-      <AlertDialog open={pendingEventId !== null} onOpenChange={(open) => {
-        if (!open) handleCancelSubscription();
-      }}>
+      <AlertDialog
+        open={pendingEventId !== null}
+        onOpenChange={(open) => {
+          if (!open) handleCancelSubscription();
+        }}
+      >
         <AlertDialogContent>
           <div className="flex gap-3">
             <AlertCircle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
             <div className="flex-1">
               <AlertDialogTitle className="text-base">
-                {isAdding ? "Confirm Event Subscription" : "Confirm Unsubscribe"}
+                {isAdding
+                  ? "Confirm Event Subscription"
+                  : "Confirm Unsubscribe"}
               </AlertDialogTitle>
               <AlertDialogDescription className="mt-3 text-sm">
                 {isAdding ? (
                   <>
-                    <p className="font-medium text-foreground mb-2">
-                      Are you sure you want to track <span className="font-semibold">{pendingEvent?.name}</span>?
+                    <p className="font-medium text-foreground mb-2 break-words whitespace-normal">
+                      Are you sure you want to track{" "}
+                      <span className="font-semibold break-words">
+                        {pendingEvent?.name}?
+                      </span>
                     </p>
-                    <div className="rounded-md bg-amber-50 border border-amber-200 p-3 text-amber-800">
+                    {/* <div className="rounded-md bg-amber-50 border border-amber-200 p-3 text-amber-800">
                       <p className="text-xs font-medium">
                         ⚠️ This action cannot be undone. Once selected, the event cannot be removed from your tracking list.
                       </p>
-                    </div>
+                    </div> */}
                   </>
                 ) : (
                   <>
                     <p className="font-medium text-foreground mb-2">
-                      Are you sure you want to untrack <span className="font-semibold">{pendingEvent?.name}</span>?
+                      Are you sure you want to untrack{" "}
+                      <span className="font-semibold">
+                        {pendingEvent?.name}
+                      </span>
+                      ?
                     </p>
                     <p className="text-xs text-muted-foreground">
                       You can re-add this event to your tracking list anytime.
@@ -414,7 +454,11 @@ export default function SubscribePage() {
             </AlertDialogCancel>
             <AlertDialogAction
               onClick={handleConfirmSubscription}
-              className={isAdding ? "bg-blue-600 hover:bg-blue-700" : "bg-red-600 hover:bg-red-700"}
+              className={
+                isAdding
+                  ? "bg-blue-600 hover:bg-blue-700"
+                  : "bg-red-600 hover:bg-red-700"
+              }
             >
               {isAdding ? "Yes, Subscribe" : "Yes, Unsubscribe"}
             </AlertDialogAction>

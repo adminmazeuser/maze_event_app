@@ -3,7 +3,7 @@ import { fetchRoles } from "@/lib/roles";
 
 export async function GET(request: NextRequest) {
   try {
-    const kamanToken = process.env.KAMAN_TOKEN;
+    const kamanToken = process.env.KAMAN_API_KEY;
 
     if (!kamanToken) {
       return NextResponse.json(

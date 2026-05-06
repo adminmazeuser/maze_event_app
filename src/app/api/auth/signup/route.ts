@@ -8,7 +8,7 @@ function isValidEmail(email: string): boolean {
 
 export async function POST(request: NextRequest) {
   try {
-    const kamanToken = process.env.KAMAN_TOKEN;
+    const kamanToken = process.env.KAMAN_API_KEY;
 
     const kaman: any = getKamanClient(kamanToken);
 
