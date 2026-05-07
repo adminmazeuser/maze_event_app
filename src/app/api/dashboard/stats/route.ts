@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getKamanClient } from "@/lib/kaman";
 import { getToken } from "@/lib/auth";
+import { decodeJWT } from "@/util";
 
 const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 
@@ -90,6 +91,37 @@ export async function GET() {
       // scrape_logs table may not exist yet
     }
 
+    // If token exists, decode user id and fetch subscriber tracked events count
+    let trackedEventsCount = 0;
+    let trackedEventIds: number[] = [];
+    try {
+      const token = await getToken();
+      if (token) {
+        const decoded: any = decodeJWT(token);
+        const userId = decoded?.id;
+        if (userId) {
+          try {
+            const userEventsResult = await kaman.kdl.query({
+              lakeName: KDL_LAKEHOUSE,
+              schemaName: "main",
+              tableName: "user_events",
+              columns: ["event_id"],
+              where: `user_id = ${userId}`,
+              limit: 10000,
+            });
+            const rows = (userEventsResult.data || []) as any[];
+            trackedEventIds = rows.map((r) => Number(r.event_id));
+            trackedEventsCount = trackedEventIds.length;
+          } catch (err) {
+            // ignore if table doesn't exist or query fails
+            console.warn("Failed to fetch user_events for tracked count", err);
+          }
+        }
+      }
+    } catch (err) {
+      // ignore token/decode errors
+    }
+
     return NextResponse.json({
       totalEvents,
       activeEvents,
@@ -100,6 +132,8 @@ export async function GET() {
       tierDistribution,
       recentLogs,
       events,
+      trackedEventsCount,
+      trackedEventIds,
     });
   } catch (error: any) {
     console.error("Error fetching dashboard stats:", error);
