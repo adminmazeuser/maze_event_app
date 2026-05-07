@@ -19,7 +19,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { RefreshCw, AlertTriangle, CheckCircle, Clock, Loader2 } from "lucide-react";
+import { RefreshCw, AlertTriangle, CheckCircle, Clock, Loader2, Calendar } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import { fetchEventsApiforSubscribe } from "@/lib/api";
 import { fetchWithAuth } from "@/lib/utils";
 import { toast } from "sonner";
@@ -34,63 +35,37 @@ interface Event {
 }
 
 interface RefreshLog {
-  id: string;
+  id: string | number;
+  event_id: string | number;
   event: string;
   refreshedAt: string;
+  scrapedAt: string;
   status: "changes" | "no_changes";
   summary: string;
+  changesDetected: boolean;
 }
 
-const demoEvents: Event[] = [
-  { id: "1", name: "TechConnect Summit 2026", lastRefresh: "12/02/2026" },
-  { id: "2", name: "Global Marketing Expo", lastRefresh: "12/02/2026" },
-  { id: "3", name: "AI & Data Science Forum", lastRefresh: "10/02/2026" },
-  { id: "4", name: "FinTech World 2025", lastRefresh: null },
-];
 
-const demoRefreshLogs: RefreshLog[] = [
-  {
-    id: "1",
-    event: "TechConnect Summit 2026",
-    refreshedAt: "12/02/2026, 20:00:00",
-    status: "changes",
-    summary:
-      "Cloudverse inc. tier updated from Silver to Gold. NeuralWorks website URL changed.",
-  },
-  {
-    id: "2",
-    event: "Global Marketing Expo",
-    refreshedAt: "12/02/2026, 20:00:00",
-    status: "changes",
-    summary: "EngagePro logo URL updated.",
-  },
-  {
-    id: "3",
-    event: "TechConnect Summit 2026",
-    refreshedAt: "12/02/2026, 14:00:00",
-    status: "no_changes",
-    summary: "No changes detected.",
-  },
-  {
-    id: "4",
-    event: "Global Marketing Expo",
-    refreshedAt: "12/02/2026, 14:00:00",
-    status: "no_changes",
-    summary: "No changes detected.",
-  },
-  {
-    id: "5",
-    event: "AI & Data Science Forum",
-    refreshedAt: "10/02/2026, 20:00:00",
-    status: "no_changes",
-    summary: "No changes detected.",
-  },
-];
 
 export default function RefreshLogsPage() {
-  const [refreshLogs, setRefreshLogs] = useState<RefreshLog[]>(demoRefreshLogs);
+  const [refreshLogs, setRefreshLogs] = useState<RefreshLog[]>([]);
   const [selectedEvent, setSelectedEvent] = useState<string>("all");
+  const [selectedStatus, setSelectedStatus] = useState<string>("all");
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [eventMap, setEventMap] = useState<Record<string | number, string>>({});
+
+  // Date filter states (default 3 days)
+  const [startDate, setStartDate] = useState<string>(() => {
+    const date = new Date();
+    date.setDate(date.getDate() - 2); // 2 days ago (default 3 days = today, yesterday, day before)
+    return date.toISOString().split('T')[0];
+  });
+  const [endDate, setEndDate] = useState<string>(() => {
+    return new Date().toISOString().split('T')[0]; // today
+  });
+  // Today's date used to prevent selecting future dates
+  const today = new Date().toISOString().split('T')[0];
 
   // Manual Refresh by Event states
   const [events, setEvents] = useState<Event[]>([]);
@@ -108,6 +83,23 @@ export default function RefreshLogsPage() {
     loadEvents(1);
     fetchAllScrapeLogs();
   }, []);
+
+  useEffect(() => {
+    // Build event map from loaded events
+    const map: Record<string | number, string> = {};
+    events.forEach((event) => {
+      map[event.id] = event.name;
+    });
+    setEventMap(map);
+  }, [events]);
+
+  useEffect(() => {
+    // Fetch history when date range or eventMap changes
+    // Only fetch if eventMap is populated (events have been loaded)
+    if (Object.keys(eventMap).length > 0) {
+      fetchRefreshHistory();
+    }
+  }, [startDate, endDate, eventMap]);
 
   const fetchAllScrapeLogs = useCallback(async () => {
     try {
@@ -177,7 +169,17 @@ export default function RefreshLogsPage() {
         limit: ITEMS_PER_PAGE,
       });
 
-      const newEvents: Event[] = res.data.map((event: any) => ({
+      // Only include active or incoming/upcoming events for manual refresh
+      const filteredData = (res.data || []).filter((event: any) => {
+        const status = (event.status || "").toString().toLowerCase();
+        return (
+          status === "active" ||
+          status === "upcoming" ||
+          status === "incoming"
+        );
+      });
+
+      const newEvents: Event[] = filteredData.map((event: any) => ({
         id: event.id,
         name: event.name,
         lastRefresh: event.last_refresh || null,
@@ -288,16 +290,74 @@ export default function RefreshLogsPage() {
     }
   }, [scrapeEvent]);
 
-  const filteredLogs =
-    selectedEvent === "all"
-      ? refreshLogs
-      : refreshLogs.filter((log) => log.event === selectedEvent);
+  const fetchRefreshHistory = useCallback(async () => {
+    try {
+      setIsLoadingHistory(true);
+      const response = await fetchWithAuth(`/api/scrape-logs?limit=1000&startDate=${startDate}&endDate=${endDate}`);
+      
+      if (!response.ok) {
+        throw new Error("Failed to fetch refresh history");
+      }
 
-  const totalRefreshes = refreshLogs.length;
-  const changesDetected = refreshLogs.filter(
+      const data = await response.json();
+      let logsData = data.data || data;
+      
+      if (!Array.isArray(logsData)) {
+        logsData = [];
+      }
+
+      // Transform API data to RefreshLog format
+      const transformedLogs: RefreshLog[] = logsData.map((log: any) => ({
+        id: log.id,
+        event_id: log.event_id,
+        event: eventMap[log.event_id] || `Event ${log.event_id}`,
+        refreshedAt: new Date(log.scraped_at).toLocaleString("en-GB"),
+        scrapedAt: log.scraped_at,
+        status: log.changes_detected ? "changes" : "no_changes",
+        summary: log.summary || (log.changes_detected ? "Changes detected" : "No changes detected"),
+        changesDetected: log.changes_detected,
+      }));
+
+      setRefreshLogs(transformedLogs);
+      console.log("Loaded refresh history:", transformedLogs);
+    } catch (err) {
+      console.error("Failed to fetch refresh history", err);
+      setRefreshLogs([]);
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  }, [startDate, endDate, eventMap]);
+
+  const filteredLogs = refreshLogs.filter((log) => {
+    // Filter by event
+    if (selectedEvent !== "all" && log.event !== selectedEvent) {
+      return false;
+    }
+    // Filter by status
+    if (selectedStatus === "changes" && log.status !== "changes") {
+      return false;
+    }
+    if (selectedStatus === "no_changes" && log.status !== "no_changes") {
+      return false;
+    }
+    // Filter by date range (client-side safety check)
+    const logDate = log.scrapedAt ? new Date(log.scrapedAt).toISOString().split('T')[0] : null;
+    if (!logDate) {
+      return false;
+    }
+    const start = new Date(startDate).toISOString().split('T')[0];
+    const end = new Date(endDate).toISOString().split('T')[0];
+    if (logDate < start || logDate > end) {
+      return false;
+    }
+    return true;
+  });
+
+  const totalRefreshes = filteredLogs.length;
+  const changesDetected = filteredLogs.filter(
     (log) => log.status === "changes"
   ).length;
-  const eventsTracked = new Set(refreshLogs.map((log) => log.event)).size;
+  const eventsTracked = new Set(filteredLogs.map((log) => log.event)).size;
 
   return (
     <div className="flex flex-col gap-8 p-6">
@@ -437,60 +497,131 @@ export default function RefreshLogsPage() {
 
       {/* Refresh History Section */}
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
+        <div className="space-y-2">
           <h2 className="text-xl font-semibold">Refresh History</h2>
-          <Select value={selectedEvent} onValueChange={setSelectedEvent}>
-            <SelectTrigger className="w-40">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Events</SelectItem>
-              {demoEvents.map((event) => (
-                <SelectItem key={event.id} value={event.name}>
-                  {event.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+        </div>
+
+        {/* Filters */}
+        <div className="flex justify-end">
+          <div className="flex flex-wrap gap-4 p-4 bg-muted/50 rounded-lg">
+          {/* Event Filter */}
+          <div className="flex flex-col gap-2">
+            <label className="text-sm font-medium">Event</label>
+            <Select value={selectedEvent} onValueChange={setSelectedEvent}>
+              <SelectTrigger className="w-40">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Events</SelectItem>
+                {Array.from(Object.values(eventMap)).map((eventName, idx) => (
+                  <SelectItem key={idx} value={eventName}>
+                    {eventName}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Status Filter */}
+          <div className="flex flex-col gap-2">
+            <label className="text-sm font-medium">Status</label>
+            <Select value={selectedStatus} onValueChange={setSelectedStatus}>
+              <SelectTrigger className="w-40">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Status</SelectItem>
+                <SelectItem value="changes">Changes</SelectItem>
+                <SelectItem value="no_changes">No Changes</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Date Range Filter */}
+          <div className="flex flex-col gap-2">
+            <label className="text-sm font-medium">From Date</label>
+            <div className="flex items-center gap-2">
+              <Calendar className="h-4 w-4 text-muted-foreground" />
+              <Input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                max={today}
+                className="w-40"
+              />
+            </div>
+          </div>
+
+          {/* End Date Filter */}
+          <div className="flex flex-col gap-2">
+            <label className="text-sm font-medium">To Date</label>
+            <div className="flex items-center gap-2">
+              <Calendar className="h-4 w-4 text-muted-foreground" />
+              <Input
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                max={today}
+                className="w-40"
+              />
+            </div>
+          </div>
+          </div>
         </div>
 
         <div className="border rounded-lg overflow-hidden">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Event</TableHead>
-                <TableHead>Refreshed At</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Summary</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {filteredLogs.map((log) => (
-                <TableRow key={log.id}>
-                  <TableCell className="font-medium">{log.event}</TableCell>
-                  <TableCell className="text-sm text-muted-foreground">
-                    {log.refreshedAt}
-                  </TableCell>
-                  <TableCell>
-                    <Badge
-                      variant={
-                        log.status === "changes"
-                          ? "destructive"
-                          : "secondary"
-                      }
-                    >
-                      {log.status === "changes"
-                        ? "Changes"
-                        : "No Changes"}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-sm text-muted-foreground">
-                    {log.summary}
-                  </TableCell>
+          {isLoadingHistory ? (
+            <div className="flex items-center justify-center py-12">
+              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+            </div>
+          ) : (
+            <Table className="table-fixed w-full">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-1/4">Event</TableHead>
+                  <TableHead className="w-1/4">Refreshed At</TableHead>
+                  <TableHead className="w-1/4">Status</TableHead>
+                  <TableHead className="w-1/4">Summary</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {filteredLogs.length > 0 ? (
+                  filteredLogs.map((log) => (
+                    <TableRow key={`${log.id}-${log.event_id}`}>
+                      <TableCell className="font-medium truncate max-w-[200px]">
+                        {log.event}
+                      </TableCell>
+                      <TableCell className="text-sm text-muted-foreground w-1/4">
+                        {log.refreshedAt}
+                      </TableCell>
+                      <TableCell className="w-1/4">
+                        <Badge
+                          variant={
+                            log.status === "changes"
+                              ? "destructive"
+                              : "secondary"
+                          }
+                        >
+                          {log.status === "changes"
+                            ? "Changes"
+                            : "No Changes"}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-sm text-muted-foreground truncate max-w-[400px]" title={log.summary}>
+                        {log.summary}
+                      </TableCell>
+                    </TableRow>
+                  ))
+                ) : (
+                  <TableRow>
+                    <TableCell colSpan={4} className="text-center py-8 text-muted-foreground">
+                      No refresh history found for the selected filters.
+                    </TableCell>
+                  </TableRow>
+                )}
+              </TableBody>
+            </Table>
+          )}
         </div>
       </div>
     </div>
