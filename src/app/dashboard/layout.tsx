@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { BarChart3, Calendar, Users, LogOut, Loader2, ShoppingCart } from "lucide-react";
+import { BarChart3, Calendar, Users, UserPlus, CreditCard, RefreshCw, Settings, LogOut, Loader2 ,ShoppingCart} from "lucide-react";
 import { DashboardHeader } from "@/components/DashboardHeader";
 
 interface UserData {
@@ -29,11 +29,10 @@ const adminNavItems = [
   { to: "/dashboard", icon: BarChart3, label: "Dashboard" },
   { to: "/dashboard/events", icon: Calendar, label: "Events" },
   { to: "/dashboard/sponsors", icon: Users, label: "Sponsors" },
-  // { to: "/dashboard/subscribe", icon: ShoppingCart, label: "Subscribe" },
-  { to: "/dashboard/subscribers", icon: ShoppingCart, label: "Subscribers" },
-  { to: "/dashboard/pricing-plans", icon: ShoppingCart, label: "Pricing Plans" },
-  { to: "/dashboard/refresh-logs", icon: ShoppingCart, label: "Refresh Logs" },
-  { to: "/dashboard/settings", icon: ShoppingCart, label: "Settings" },
+  { to: "/dashboard/subscribers", icon: UserPlus, label: "Subscribers" },
+  { to: "/dashboard/pricing-plans", icon: CreditCard, label: "Pricing Plans" },
+  { to: "/dashboard/refresh-logs", icon: RefreshCw, label: "Refresh Logs" },
+  { to: "/dashboard/settings", icon: Settings, label: "Settings" },
 ];
 
 const subscriberNavItems = [

@@ -25,7 +25,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Trash2, Plus, Save, ChevronLeft, ChevronRight, Tag } from "lucide-react";
+import {
+  Trash2,
+  Plus,
+  Save,
+  ChevronLeft,
+  ChevronRight,
+  Tag,
+} from "lucide-react";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -91,7 +98,14 @@ export default function SettingsPage() {
         // in the effect body, which satisfies the linter rule.
         const [tiersRes, mappingsRes, sponsorTiersRes] = await Promise.all([
           apiFetch<{ data: SponsorTier[] }>("/api/tiers"),
-          apiFetch<{ data: { id: number; found_name: string; tier_name: string; monetary_value: number }[] }>("/api/tier-mapping"),
+          apiFetch<{
+            data: {
+              id: number;
+              found_name: string;
+              tier_name: string;
+              monetary_value: number;
+            }[];
+          }>("/api/tier-mapping"),
           apiFetch<{ data: string[] }>("/api/sponsor-tiers"),
         ]);
 
@@ -126,7 +140,9 @@ export default function SettingsPage() {
     }
 
     void fetchAll();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [refreshKey]);
 
   // ── Tier CRUD ──────────────────────────────────────────────────────────────
@@ -140,8 +156,14 @@ export default function SettingsPage() {
   const handleCloseDialog = () => setIsDialogOpen(false);
 
   const handleAddTier = async () => {
-    if (!formData.name.trim()) { setFormError("Please enter a tier name"); return; }
-    if (formData.monetaryValue <= 0) { setFormError("Please enter a valid monetary value"); return; }
+    if (!formData.name.trim()) {
+      setFormError("Please enter a tier name");
+      return;
+    }
+    if (formData.monetaryValue <= 0) {
+      setFormError("Please enter a valid monetary value");
+      return;
+    }
 
     setFormSaving(true);
     setFormError(null);
@@ -149,7 +171,10 @@ export default function SettingsPage() {
       await apiFetch("/api/tiers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ tier_name: formData.name.trim(), monetary_value: formData.monetaryValue }),
+        body: JSON.stringify({
+          tier_name: formData.name.trim(),
+          monetary_value: formData.monetaryValue,
+        }),
       });
       handleCloseDialog();
       await loadData();
@@ -163,7 +188,12 @@ export default function SettingsPage() {
   const handleDeleteTier = async (id: number) => {
     const tier = tiers.find((t) => t.id === id);
     if (!tier) return;
-    if (!confirm(`Delete tier "${tier.tier_name}"? This will also remove its name mappings.`)) return;
+    if (
+      !confirm(
+        `Delete tier "${tier.tier_name}"? This will also remove its name mappings.`,
+      )
+    )
+      return;
     try {
       await apiFetch(`/api/tiers/${id}`, { method: "DELETE" });
       await loadData();
@@ -179,7 +209,12 @@ export default function SettingsPage() {
     setMappings((prev) =>
       prev.map((m) =>
         m.foundName === foundName
-          ? { ...m, mapsTo, monetaryValue: selectedTier?.monetary_value ?? 0, isDirty: true }
+          ? {
+              ...m,
+              mapsTo,
+              monetaryValue: selectedTier?.monetary_value ?? 0,
+              isDirty: true,
+            }
           : m,
       ),
     );
@@ -187,13 +222,19 @@ export default function SettingsPage() {
 
   const handleSaveChanges = async () => {
     const dirty = mappings.filter((m) => m.isDirty);
-    if (dirty.length === 0) { alert("No changes to save."); return; }
+    if (dirty.length === 0) {
+      alert("No changes to save.");
+      return;
+    }
 
     setSaving(true);
     try {
       for (const row of dirty) {
         if (row.existingId !== null) {
-          await apiFetch(`/api/tier-mapping?found_name=${encodeURIComponent(row.foundName)}`, { method: "DELETE" });
+          await apiFetch(
+            `/api/tier-mapping?found_name=${encodeURIComponent(row.foundName)}`,
+            { method: "DELETE" },
+          );
         }
         if (row.mapsTo) {
           const tier = tiers.find((t) => t.tier_name === row.mapsTo);
@@ -201,7 +242,10 @@ export default function SettingsPage() {
             await apiFetch("/api/tier-mapping", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ found_name: row.foundName, tier_id: tier.id }),
+              body: JSON.stringify({
+                found_name: row.foundName,
+                tier_id: tier.id,
+              }),
             });
           }
         }
@@ -217,7 +261,10 @@ export default function SettingsPage() {
 
   // ── Pagination ─────────────────────────────────────────────────────────────
 
-  const totalMappingPages = Math.max(1, Math.ceil(mappings.length / MAPPING_PAGE_SIZE));
+  const totalMappingPages = Math.max(
+    1,
+    Math.ceil(mappings.length / MAPPING_PAGE_SIZE),
+  );
   const paginatedMappings = mappings.slice(
     (mappingPage - 1) * MAPPING_PAGE_SIZE,
     mappingPage * MAPPING_PAGE_SIZE,
@@ -235,11 +282,12 @@ export default function SettingsPage() {
 
   return (
     <div className="h-full flex flex-col overflow-hidden bg-muted/20">
-
       {/* ── Page Header ── */}
       <div className="flex-shrink-0 flex items-center justify-between px-8 py-5 bg-background border-b">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">Settings</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">
+            Settings
+          </h1>
           <p className="mt-0.5 text-sm text-muted-foreground">
             Manage sponsor tiers and their monetary values shown to subscribers.
           </p>
@@ -256,10 +304,8 @@ export default function SettingsPage() {
 
       {/* ── Scrollable body ── */}
       <div className="flex-1 overflow-y-auto px-8 py-7 flex flex-col gap-7 min-h-0">
-
         {/* ── Sponsor Tiers card ── */}
         <div className="bg-background border rounded-xl shadow-sm overflow-hidden flex-shrink-0">
-
           {/* Card header */}
           <div className="flex items-center justify-between px-6 py-4 border-b">
             <div>
@@ -268,7 +314,8 @@ export default function SettingsPage() {
                 Sponsor Tiers
               </h2>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Define the canonical tier names and their monetary value (USD) shown to subscribers.
+                Define the canonical tier names and their monetary value (USD)
+                shown to subscribers.
               </p>
             </div>
             <Button
@@ -298,13 +345,19 @@ export default function SettingsPage() {
             <TableBody>
               {tiers.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={3} className="text-center text-muted-foreground py-10 text-sm">
+                  <TableCell
+                    colSpan={3}
+                    className="text-center text-muted-foreground py-10 text-sm"
+                  >
                     No tiers yet. Click &quot;Add Tier&quot; to create one.
                   </TableCell>
                 </TableRow>
               ) : (
                 tiers.map((tier) => (
-                  <TableRow key={tier.id} className="hover:bg-muted/20 border-b last:border-0">
+                  <TableRow
+                    key={tier.id}
+                    className="hover:bg-muted/20 border-b last:border-0"
+                  >
                     {/* Shown Name — input-style box */}
                     <TableCell className="pl-6 py-3">
                       <div className="inline-flex items-center border border-border rounded-md px-3 py-1.5 text-sm font-medium bg-background text-foreground min-w-[180px]">
@@ -343,12 +396,14 @@ export default function SettingsPage() {
 
         {/* ── Tier Name Mapping card — fills remaining height, scrolls internally ── */}
         <div className="bg-background border rounded-xl shadow-sm overflow-hidden flex flex-col flex-1 min-h-0">
-
           {/* Card header */}
           <div className="flex-shrink-0 px-6 py-4 border-b">
-            <h2 className="text-base font-semibold text-foreground">Tier Name Mapping</h2>
+            <h2 className="text-base font-semibold text-foreground">
+              Tier Name Mapping
+            </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Sponsor tier names discovered while refreshing event data. Map each found name to a shown tier.
+              Sponsor tier names discovered while refreshing event data. Map
+              each found name to a shown tier.
             </p>
           </div>
 
@@ -371,14 +426,19 @@ export default function SettingsPage() {
               <TableBody>
                 {paginatedMappings.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={3} className="text-center text-muted-foreground py-10 text-sm">
+                    <TableCell
+                      colSpan={3}
+                      className="text-center text-muted-foreground py-10 text-sm"
+                    >
                       No sponsor tier names found yet.
                     </TableCell>
                   </TableRow>
                 ) : (
                   paginatedMappings.map((mapping) => (
-                    <TableRow key={mapping.foundName} className="hover:bg-muted/20 border-b last:border-0">
-
+                    <TableRow
+                      key={mapping.foundName}
+                      className="hover:bg-muted/20 border-b last:border-0"
+                    >
                       {/* Found name — badge/chip */}
                       <TableCell className="pl-6 py-3">
                         <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold bg-secondary text-secondary-foreground border border-border tracking-wide">
@@ -390,14 +450,20 @@ export default function SettingsPage() {
                       <TableCell className="py-3">
                         <Select
                           value={mapping.mapsTo}
-                          onValueChange={(value) => handleMappingChange(mapping.foundName, value)}
+                          onValueChange={(value) =>
+                            handleMappingChange(mapping.foundName, value)
+                          }
                         >
                           <SelectTrigger className="w-44 h-8 text-sm">
                             <SelectValue placeholder="Select tier" />
                           </SelectTrigger>
                           <SelectContent>
                             {tiers.map((tier) => (
-                              <SelectItem key={tier.id} value={tier.tier_name} className="text-sm">
+                              <SelectItem
+                                key={tier.id}
+                                value={tier.tier_name}
+                                className="text-sm"
+                              >
                                 {tier.tier_name}
                               </SelectItem>
                             ))}
@@ -407,9 +473,13 @@ export default function SettingsPage() {
 
                       {/* Monetary Value */}
                       <TableCell className="py-3 text-sm font-semibold text-emerald-600 dark:text-emerald-400">
-                        {mapping.monetaryValue > 0
-                          ? `$${Number(mapping.monetaryValue).toLocaleString()}`
-                          : <span className="text-muted-foreground font-normal">—</span>}
+                        {mapping.monetaryValue > 0 ? (
+                          `$${Number(mapping.monetaryValue).toLocaleString()}`
+                        ) : (
+                          <span className="text-muted-foreground font-normal">
+                            —
+                          </span>
+                        )}
                       </TableCell>
                     </TableRow>
                   ))
@@ -445,7 +515,9 @@ export default function SettingsPage() {
                 variant="outline"
                 size="sm"
                 className="h-7 w-7 p-0"
-                onClick={() => setMappingPage((p) => Math.min(totalMappingPages, p + 1))}
+                onClick={() =>
+                  setMappingPage((p) => Math.min(totalMappingPages, p + 1))
+                }
                 disabled={mappingPage === totalMappingPages}
               >
                 <ChevronRight className="h-3.5 w-3.5" />
@@ -453,39 +525,54 @@ export default function SettingsPage() {
             </div>
           </div>
         </div>
-
-      </div>{/* end scrollable body */}
+      </div>
+      {/* end scrollable body */}
 
       {/* ── Add Tier Dialog ── */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-base font-semibold">Add Sponsor Tier</DialogTitle>
+            <DialogTitle className="text-base font-semibold">
+              Add Sponsor Tier
+            </DialogTitle>
           </DialogHeader>
 
           <div className="space-y-5 pt-1">
             <div className="space-y-1.5">
-              <Label htmlFor="tier-name" className="text-sm font-medium">Tier Name</Label>
+              <Label htmlFor="tier-name" className="text-sm font-medium">
+                Tier Name
+              </Label>
               <Input
                 id="tier-name"
                 placeholder="e.g. Platinum"
                 value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                onChange={(e) =>
+                  setFormData({ ...formData, name: e.target.value })
+                }
                 className="h-9 text-sm"
               />
             </div>
 
             <div className="space-y-1.5">
-              <Label htmlFor="monetary-value" className="text-sm font-medium">Monetary Value (USD)</Label>
+              <Label htmlFor="monetary-value" className="text-sm font-medium">
+                Monetary Value (USD)
+              </Label>
               <div className="flex items-center border border-border rounded-md overflow-hidden bg-background focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-0">
-                <span className="px-3 py-2 bg-muted text-muted-foreground text-sm border-r border-border select-none">$</span>
+                <span className="px-3 py-2 bg-muted text-muted-foreground text-sm border-r border-border select-none">
+                  $
+                </span>
                 <Input
                   id="monetary-value"
                   placeholder="e.g. 50000"
                   type="number"
                   min="0"
                   value={formData.monetaryValue || ""}
-                  onChange={(e) => setFormData({ ...formData, monetaryValue: parseFloat(e.target.value) || 0 })}
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      monetaryValue: parseFloat(e.target.value) || 0,
+                    })
+                  }
                   className="border-0 shadow-none h-9 text-sm focus-visible:ring-0 rounded-none"
                 />
               </div>
@@ -496,10 +583,19 @@ export default function SettingsPage() {
             )}
 
             <div className="flex gap-2 justify-end pt-2">
-              <Button variant="outline" onClick={handleCloseDialog} disabled={formSaving} className="h-9 text-sm">
+              <Button
+                variant="outline"
+                onClick={handleCloseDialog}
+                disabled={formSaving}
+                className="h-9 text-sm"
+              >
                 Cancel
               </Button>
-              <Button onClick={handleAddTier} disabled={formSaving} className="h-9 text-sm bg-blue-600 hover:bg-blue-700 text-white">
+              <Button
+                onClick={handleAddTier}
+                disabled={formSaving}
+                className="h-9 text-sm bg-blue-600 hover:bg-blue-700 text-white"
+              >
                 {formSaving ? "Adding…" : "Add Tier"}
               </Button>
             </div>
