@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,6 +19,7 @@ import {
   Tag,
   ChevronDown,
   ChevronUp,
+  Globe,
 } from "lucide-react";
 import { cn, fetchWithAuth } from "@/lib/utils";
 import { SponsorsPageHeader } from "./SponsorsPageHeader";
@@ -42,6 +43,8 @@ interface Sponsor {
   changed: boolean;
   created_at: string;
   updated_at: string;
+  event_name?: string;
+  status?: string;
 }
 
 const tierColors: Record<string, string> = {
@@ -52,6 +55,17 @@ const tierColors: Record<string, string> = {
   Diamond: "bg-cyan-100 text-cyan-800 border-cyan-300",
 };
 
+const getTierColor = (tier: string | null | undefined) => {
+  if (!tier) return "bg-gray-100 text-gray-600 border-gray-300";
+  const lower = tier.toLowerCase();
+  const match = Object.keys(tierColors).find((key) =>
+    lower.includes(key.toLowerCase()),
+  );
+  return match
+    ? tierColors[match]
+    : "bg-gray-100 text-gray-600 border-gray-300";
+};
+
 const ITEMS_PER_PAGE = 10;
 
 export function SubscriberSponsorsView() {
@@ -59,49 +73,132 @@ export function SubscriberSponsorsView() {
   const [sponsors, setSponsors] = useState<Sponsor[]>([]);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<"grouped" | "table">("grouped");
+  const [pagination, setPagination] = useState({
+    total: 0,
+    totalPages: 0,
+  });
 
   const [searchQuery, setSearchQuery] = useState("");
   const [filterEvent, setFilterEvent] = useState("all");
   const [filterTier, setFilterTier] = useState("all");
   const [page, setPage] = useState(1);
+  const [selectedSponsors, setSelectedSponsors] = useState<string[]>([]);
+  const [sponsorOptions, setSponsorOptions] = useState<string[]>([]);
+  const [sponsorsOptionsPage, setSponsorsOptionsPage] = useState(1);
+  const [sponsorsOptionsHasMore, setSponsorsOptionsHasMore] = useState(true);
+  const [sponsorsOptionsLoadingMore, setSponsorsOptionsLoadingMore] =
+    useState(false);
   const [expandedSponsors, setExpandedSponsors] = useState<Set<number>>(
     new Set(),
   );
 
-  useEffect(() => {
-    loadData();
-  }, []);
-
-  useEffect(() => {
-    setPage(1);
-  }, [searchQuery, filterEvent, filterTier]);
-
-  const loadData = async () => {
+  const loadData = useCallback(async (pageNo: number) => {
     setLoading(true);
     try {
-      const res = await fetchWithAuth(
-        `/api/events-with-sponsors?role=subscriber&limit=1000`,
-      );
+      const query = new URLSearchParams();
+      query.set("page", String(pageNo));
+      query.set("limit", String(ITEMS_PER_PAGE));
+      if (selectedSponsors.length > 0)
+        query.set("sponsors", selectedSponsors.join(","));
+
+      const res = await fetchWithAuth(`/api/events-with-sponsors?${query.toString()}`);
 
       if (res.ok) {
         const data = await res.json();
-        const raw: Event[] = data.data || [];
-        const seen = new Set<string>();
-        const evts = raw.filter((e) => {
-          const key = String(e.id);
-          if (seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
-        setEvents(evts);
         setSponsors(data.sponsors || []);
+        // Build event options from the returned sponsor rows (same API)
+        const rows: any[] = data.sponsors || [];
+        setEvents((prev) => {
+          const byId = new Map<string, Event>();
+          prev.forEach((e) => byId.set(String(e.id), e));
+          rows.forEach((r) => {
+            const id = r.event_id;
+            const name = r.event_name || `Event #${id}`;
+            const status = r.status || "";
+            const key = String(id);
+            if (!byId.has(key)) byId.set(key, { id, name, status });
+          });
+          return Array.from(byId.values());
+        });
+        const total: number = data.pagination?.total ?? 0;
+        const totalPages: number = data.pagination?.totalPages ?? 0;
+        setPagination({ total, totalPages });
       }
     } catch (error) {
       console.error("Error loading sponsors data:", error);
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedSponsors]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPage(1);
+  }, [searchQuery, filterEvent, filterTier, selectedSponsors]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadData(page);
+  }, [loadData, page]);
+
+  const loadMoreSponsorOptions = useCallback(async () => {
+    if (sponsorsOptionsLoadingMore || !sponsorsOptionsHasMore) return;
+    setSponsorsOptionsLoadingMore(true);
+    try {
+      const query = new URLSearchParams();
+      query.set("page", String(sponsorsOptionsPage));
+      query.set("limit", "50");
+      const res = await fetchWithAuth(
+        `/api/events-with-sponsors?${query.toString()}`,
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      const rows: any[] = data.sponsors || [];
+      const nextNames = rows
+        .map((r) => String(r.mapped_sponsor_name || r.name || "").trim())
+        .filter(Boolean);
+
+      setSponsorOptions((prev) => {
+        const set = new Set(prev);
+        nextNames.forEach((n) => set.add(n));
+        return Array.from(set).sort((a, b) => a.localeCompare(b));
+      });
+
+      // Also incrementally build event dropdown options from the same API response
+      setEvents((prev) => {
+        const byId = new Map<string, Event>();
+        prev.forEach((e) => byId.set(String(e.id), e));
+        rows.forEach((r) => {
+          const id = r.event_id;
+          const name = r.event_name || `Event #${id}`;
+          const status = r.status || "";
+          const key = String(id);
+          if (!byId.has(key)) byId.set(key, { id, name, status });
+        });
+        return Array.from(byId.values());
+      });
+
+      const totalPages: number = data.pagination?.totalPages ?? 0;
+      const nextPage = sponsorsOptionsPage + 1;
+      setSponsorsOptionsPage(nextPage);
+      setSponsorsOptionsHasMore(totalPages > 0 ? nextPage <= totalPages : rows.length > 0);
+    } catch (error) {
+      console.error("Error loading sponsor options:", error);
+    } finally {
+      setSponsorsOptionsLoadingMore(false);
+    }
+  }, [
+    sponsorsOptionsHasMore,
+    sponsorsOptionsLoadingMore,
+    sponsorsOptionsPage,
+  ]);
+
+  useEffect(() => {
+    // initial load for dropdown options
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadMoreSponsorOptions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const allFilteredSponsors = useMemo(() => {
     return sponsors.filter((sp) => {
@@ -117,12 +214,7 @@ export function SubscriberSponsorsView() {
     });
   }, [sponsors, searchQuery, filterEvent, filterTier]);
 
-  const paginatedSponsors = useMemo(() => {
-    const start = (page - 1) * ITEMS_PER_PAGE;
-    return allFilteredSponsors.slice(start, start + ITEMS_PER_PAGE);
-  }, [allFilteredSponsors, page]);
-
-  const totalPages = Math.ceil(allFilteredSponsors.length / ITEMS_PER_PAGE);
+  const paginatedSponsors = allFilteredSponsors;
 
   const uniqueTiers = useMemo(() => {
     const tiers = new Set(sponsors.map((s) => s.tier).filter(Boolean));
@@ -162,24 +254,6 @@ export function SubscriberSponsorsView() {
     });
   };
 
-  if (loading) {
-    return (
-      <div className="flex flex-col h-[calc(100vh-64px)] overflow-hidden">
-        <div className="flex-none px-6 pt-6 pb-4 border-b bg-background">
-          <SponsorsPageHeader
-            title="Sponsors"
-            description="Sponsors from the events you are tracking."
-            view={view}
-            onViewChange={setView}
-          />
-        </div>
-        <div className="flex-1 flex items-center justify-center">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div className="flex flex-col h-[calc(100vh-64px)] overflow-hidden">
       {/* Fixed header */}
@@ -197,6 +271,12 @@ export function SubscriberSponsorsView() {
         <SponsorsFilters
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
+          sponsorOptions={sponsorOptions}
+          selectedSponsors={selectedSponsors}
+          onSelectedSponsorsChange={setSelectedSponsors}
+          onLoadMoreSponsors={loadMoreSponsorOptions}
+          sponsorsHasMore={sponsorsOptionsHasMore}
+          sponsorsLoadingMore={sponsorsOptionsLoadingMore}
           filterEvent={filterEvent}
           onEventChange={setFilterEvent}
           events={events}
@@ -210,8 +290,14 @@ export function SubscriberSponsorsView() {
       {/* Scrollable content area */}
       <div className="flex-1 min-h-0 overflow-hidden">
         <div className="h-full overflow-y-auto px-6 py-4">
+          {loading ? (
+            <div className="flex items-center justify-center py-24">
+              <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+            </div>
+          ) : null}
+
           {/* Table View */}
-          {view === "table" && (
+          {/* {view === "table" && (
             <Table>
               <TableHeader className="sticky top-0 z-10 bg-background shadow-sm">
                 <TableRow>
@@ -233,7 +319,7 @@ export function SubscriberSponsorsView() {
                     </TableCell>
                   </TableRow>
                 ) : (
-                  paginatedSponsors.map((sp:any) => {
+                  paginatedSponsors.map((sp: any) => {
                     const event = events.find(
                       (e) => String(e.id) === String(sp.event_id),
                     );
@@ -253,10 +339,7 @@ export function SubscriberSponsorsView() {
                         <TableCell>
                           {sp.tier ? (
                             <Badge
-                              className={
-                                tierColors[sp.tier] ||
-                                "bg-gray-100 text-gray-600 border-gray-300"
-                              }
+                              className={getTierColor(sp.tier)}
                               variant="outline"
                             >
                               {sp.tier}
@@ -292,10 +375,10 @@ export function SubscriberSponsorsView() {
                 )}
               </TableBody>
             </Table>
-          )}
+          )} */}
 
           {/* Grouped View */}
-          {view === "grouped" && (
+          {!loading && view === "grouped" && (
             <div className="space-y-4">
               {paginatedSponsors.length === 0 ? (
                 <Card>
@@ -306,7 +389,7 @@ export function SubscriberSponsorsView() {
                   </CardContent>
                 </Card>
               ) : (
-                paginatedSponsors.map((sponsor:any) => {
+                paginatedSponsors.map((sponsor: any) => {
                   const event = events.find(
                     (e) => String(e.id) === String(sponsor.event_id),
                   );
@@ -320,36 +403,31 @@ export function SubscriberSponsorsView() {
                                 {sponsor.name.charAt(0).toUpperCase()}
                               </div>
                               <div className="flex-1 min-w-0">
-                                <h3 className="text-m font-semibold text-foreground">
+                                <h3 className="text-m font-[600]  text-foreground">
                                   {sponsor.name}
                                 </h3>
                                 <div className="flex flex-wrap gap-3 text-sm mt-2">
-                                  {sponsor.website_url && (
-                                    <a
-                                      href={sponsor.website_url}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 text-primary hover:underline"
-                                    >
-                                      <ExternalLink className="h-3.5 w-3.5" />
-                                      Website
-                                    </a>
-                                  )}
-                                  {sponsor.logo_url && (
-                                    <a
-                                      href={sponsor.logo_url}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-1 text-primary hover:underline"
-                                    >
-                                      <ExternalLink className="h-3.5 w-3.5" />
-                                      Logo
-                                    </a>
-                                  )}
+                                  {/* {sponsor.website_url ? ( */}
+                                  <a
+                                    href={sponsor.website_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 text-primary hover:underline"
+                                  >
+                                    <Globe className="h-3.5 w-3.5" />
+                                    Website
+                                    <ExternalLink className="h-3.5 w-3.5" />
+                                  </a>
+                                  {/* ) : (
+                                    <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                      <Globe className="h-3.5 w-3.5" />
+                                      No website
+                                    </span>
+                                  )} */}
                                 </div>
                               </div>
                             </div>
-                            
+
                             <div className="flex items-center justify-end">
                               <Button
                                 variant="outline"
@@ -372,9 +450,11 @@ export function SubscriberSponsorsView() {
                                 )}
                               </Button>
                             </div>
-                        
                           </div>
-
+                          <div className="text-sm font-bold text-foreground text-muted-foreground text-foreground">
+                            Event Participation (
+                            {sponsorEventCounts.get(sponsor.id) ?? 1})
+                          </div>
                           {expandedSponsors.has(sponsor.id) && (
                             <div className="rounded-lg border bg-white p-4 text-sm text-slate-700">
                               {sponsor.description ||
@@ -385,13 +465,9 @@ export function SubscriberSponsorsView() {
                           <div className="border rounded-sm p-4 bg-muted">
                             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                               <div className="space-y-2">
-                                <div className="text-sm font-medium text-foreground">
-                                  Event Participation (
-                                  {sponsorEventCounts.get(sponsor.id) ?? 1})
-                                </div>
                                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                                   <Calendar className="h-4 w-4" />
-                                  <span>
+                                  <span className="text-sm font-[600] text-black">
                                     {sponsor?.event_name ||
                                       `Event #${sponsor.event_id}`}
                                   </span>
@@ -400,7 +476,12 @@ export function SubscriberSponsorsView() {
 
                               <div className="flex flex-wrap items-center justify-end gap-2">
                                 {sponsor.tier ? (
-                                  <div className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700">
+                                  <div
+                                    className={cn(
+                                      "inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold",
+                                      getTierColor(sponsor.tier),
+                                    )}
+                                  >
                                     <Tag className="h-3.5 w-3.5" />
                                     {sponsor.tier}
                                   </div>
@@ -435,12 +516,12 @@ export function SubscriberSponsorsView() {
       </div>
 
       {/* Fixed pagination footer */}
-      {allFilteredSponsors.length > 0 && (
+      {pagination.totalPages > 0 && (
         <div className="flex-none border-t bg-muted/20 px-6 py-3">
           <EventPagination
             page={page}
-            totalPages={totalPages}
-            totalItems={allFilteredSponsors.length}
+            totalPages={pagination.totalPages}
+            totalItems={pagination.total}
             itemsPerPage={ITEMS_PER_PAGE}
             onPageChange={setPage}
           />

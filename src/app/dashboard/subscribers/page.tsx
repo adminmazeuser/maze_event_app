@@ -80,7 +80,7 @@ export default function SubscribersPage() {
   ).length;
 
   return (
-    <div className="flex flex-col gap-8 p-6">
+    <div className="flex h-[calc(100vh-80px)] flex-col gap-8 overflow-hidden p-6">
       {/* Header */}
       <div className="space-y-2">
         <h1 className="text-3xl font-bold tracking-tight">Subscribers</h1>
@@ -127,7 +127,7 @@ export default function SubscribersPage() {
       </div>
 
       {/* Subscribers Table */}
-      <Card>
+      <Card className="flex-1 min-h-0 overflow-hidden">
         <CardHeader>
           <CardTitle>All Subscribers</CardTitle>
           <div className="mt-4 flex justify-end">
@@ -139,8 +139,8 @@ export default function SubscribersPage() {
             />
           </div>
         </CardHeader>
-        <CardContent>
-          <div className="overflow-x-auto">
+        <CardContent className="flex-1 min-h-0 overflow-hidden">
+          <div className="h-full min-h-0 overflow-x-auto overflow-y-auto">
             <Table>
               <TableHeader>
                 <TableRow>

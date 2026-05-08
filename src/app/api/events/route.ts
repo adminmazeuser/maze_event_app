@@ -169,6 +169,9 @@ export async function GET(request: NextRequest) {
      * ============================================================
      */
     if (effectiveRole === "subscriber" && userId) {
+
+      console.log("Subscriber========================>")
+      console.log(userId)
       // Step 1: Fetch subscriber's event IDs
       const subscriberEventsSQL = `
         SELECT DISTINCT event_id
@@ -187,6 +190,7 @@ export async function GET(request: NextRequest) {
           subscriberEventsSQL,
           lakeName,
         );
+        console.log("=============================>",subscriberEventsResult)
       } catch (error) {
         console.error(
           "[Sponsors API] Error fetching subscriber events:",

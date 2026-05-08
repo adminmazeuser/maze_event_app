@@ -47,12 +47,23 @@ import {
   Newspaper,
 } from "lucide-react";
 import { cn, fetchWithAuth } from "@/lib/utils";
+import { toast } from "sonner";
 import { EventPagination } from "@/components/events/EventPagination";
 import { SponsorsPageHeader } from "./SponsorsPageHeader";
 import { SponsorsFilters } from "./SponsorsFilters";
 
 const ITEMS_PER_PAGE = 10;
 const MERGE_DROPDOWN_LIMIT = 20;
+
+interface SponsorEvent {
+  event_id: string | number | null;
+  event_name: string | null;
+  event_location?: string | null;
+  event_start_date?: string | null;
+  event_end_date?: string | null;
+  event_status?: string | null;
+  via_alias_name?: string | null;
+}
 
 interface Sponsor {
   id: number;
@@ -68,6 +79,8 @@ interface Sponsor {
   description?: string | null;
   created_at: string;
   updated_at: string;
+  merged_count?: number;
+  events?: SponsorEvent[];
 }
 
 interface EventOption {
@@ -188,6 +201,7 @@ export function AdminSponsorsView() {
 
   // Load on mount and reload when filters change
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadSponsors(1);
   }, [loadSponsors, filterEvent, filterTier, filterChanged]);
 
@@ -298,10 +312,15 @@ export function AdminSponsorsView() {
   useEffect(() => {
     if (!mergingSponsor) return;
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setMergeDropdownQuery("");
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setMergeDropdownSponsors([]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setMergeDropdownPage(1);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setMergeDropdownTotalPages(1);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     loadMergeDropdownSponsors(1, false);
   }, [mergingSponsor, loadMergeDropdownSponsors]);
 
@@ -326,6 +345,7 @@ export function AdminSponsorsView() {
   );
 
   const handleMerge = async () => {
+    console.log("=============>handleMerger")
     if (!mergingSponsor || !mergeTargetId) return;
 
     const targetSponsor = sponsors.find((s) => String(s.id) === mergeTargetId);
@@ -333,25 +353,39 @@ export function AdminSponsorsView() {
 
     setMergeLoading(true);
     try {
-      const res = await fetchWithAuth("/api/sponsor-mappings", {
+      const res = await fetchWithAuth("/api/sponsors/merge", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          received_name: mergingSponsor.name,
-          mapped_name: targetSponsor.name,
-          received_sponsor_id: mergingSponsor.id,
-          mapped_sponsor_id: targetSponsor.id,
+          source_id: mergingSponsor.id,
+          target_id: targetSponsor.id,
         }),
       });
 
+      const payload = await res.json().catch(() => ({}));
+
       if (res.ok) {
+        toast.success(
+          payload?.message ||
+            `Merged "${mergingSponsor.name}" into "${targetSponsor.name}"`,
+        );
         closeMergeModal();
         loadSponsors(page);
-      } else {
-        const err = await res.json();
-        console.error("Merge failed:", err);
+        return;
       }
+
+      const errorMessage =
+        payload?.error ||
+        (res.status === 404
+          ? "One of the sponsors could not be found"
+          : res.status === 409
+            ? "These sponsors are already merged or invalid"
+            : "Failed to merge sponsors");
+
+      toast.error(errorMessage);
+      console.error("Merge failed:", res.status, payload);
     } catch (error) {
+      toast.error("Failed to merge sponsors. Please try again.");
       console.error("Merge failed:", error);
     } finally {
       setMergeLoading(false);
@@ -483,149 +517,14 @@ export function AdminSponsorsView() {
           filterChanged={filterChanged}
           onChangedChange={setFilterChanged}
           layout={view === "table" ? "horizontal" : "grouped-panel"}
+          showSearch ={false}
         />
       </div>
 
       {/* Scrollable content area */}
       <div className="flex-1 min-h-0 overflow-hidden px-6 py-4">
         <div className="h-full overflow-y-auto">
-          {/* Table View */}
-          {view === "table" && (
-            <Table>
-              <TableHeader
-                className="sticky top-0 z-20 bg-background border-b"
-                style={{
-                  position: "sticky",
-                  top: 0,
-                  boxShadow: "0 1px 2px 0 rgba(0, 0, 0, 0.05)",
-                }}
-              >
-                <TableRow>
-                  <TableHead>Sponsor</TableHead>
-                  <TableHead>Event</TableHead>
-                  <TableHead>Tier</TableHead>
-                  <TableHead>Website</TableHead>
-                  <TableHead>Last Updated</TableHead>
-                  <TableHead>Status</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {loading ? (
-                  Array.from({ length: ITEMS_PER_PAGE }).map((_, i) => (
-                    <TableRow key={`skeleton-${i}`}>
-                      <TableCell>
-                        <div className="flex items-center gap-2">
-                          <Skeleton className="h-8 w-8 rounded" />
-                          <Skeleton className="h-4 w-24" />
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Skeleton className="h-4 w-32" />
-                      </TableCell>
-                      <TableCell>
-                        <Skeleton className="h-6 w-16" />
-                      </TableCell>
-                      <TableCell>
-                        <Skeleton className="h-4 w-20" />
-                      </TableCell>
-                      <TableCell>
-                        <Skeleton className="h-4 w-28" />
-                      </TableCell>
-                      <TableCell>
-                        <Skeleton className="h-6 w-20" />
-                      </TableCell>
-                    </TableRow>
-                  ))
-                ) : filteredSponsors.length === 0 ? (
-                  <TableRow>
-                    <TableCell
-                      colSpan={6}
-                      className="text-center text-muted-foreground py-8"
-                    >
-                      No sponsors match your filters.
-                    </TableCell>
-                  </TableRow>
-                ) : (
-                  filteredSponsors.map((sp) => {
-                    const event = events.find(
-                      (e) => String(e.id) === String(sp.event_id),
-                    );
-                    return (
-                      <TableRow
-                        key={sp.id}
-                        className={cn(sp.changed && "bg-destructive/5")}
-                      >
-                        <TableCell className="font-medium">
-                          <div className="flex items-center gap-2">
-                            <div className="h-8 w-8 rounded bg-muted flex items-center justify-center text-xs font-bold text-muted-foreground">
-                              {sp.name.charAt(0)}
-                            </div>
-                            {sp.name}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-sm">
-                          {event?.name || `Event #${sp.event_id}`}
-                        </TableCell>
-                        <TableCell>
-                          {sp.tier ? (
-                            <Badge
-                              className={
-                                tierColors[sp.tier] ||
-                                "bg-gray-100 text-gray-600 border-gray-300"
-                              }
-                              variant="outline"
-                            >
-                              {sp.tier}
-                            </Badge>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">
-                              -
-                            </span>
-                          )}
-                        </TableCell>
-                        <TableCell>
-                          {sp.website_url ? (
-                            <a
-                              href={sp.website_url}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-primary hover:underline inline-flex items-center gap-1 text-sm"
-                            >
-                              Visit <ExternalLink className="h-3 w-3" />
-                            </a>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">
-                              -
-                            </span>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-sm text-muted-foreground">
-                          {sp.updated_at
-                            ? new Date(sp.updated_at).toLocaleDateString()
-                            : "-"}
-                        </TableCell>
-                        <TableCell>
-                          {sp.changed ? (
-                            <Badge
-                              variant="destructive"
-                              className="text-xs gap-1"
-                            >
-                              <AlertCircle className="h-3 w-3" />
-                              Changed
-                            </Badge>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">
-                              No changes
-                            </span>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })
-                )}
-              </TableBody>
-            </Table>
-          )}
+        
 
           {/* Grouped View */}
           {view === "grouped" && (
@@ -649,9 +548,20 @@ export function AdminSponsorsView() {
                 </Card>
               ) : (
                 filteredSponsors.map((sponsor) => {
-                  const event = events.find(
-                    (e) => String(e.id) === String(sponsor.event_id),
-                  );
+                  const eventList: SponsorEvent[] =
+                    sponsor.events && sponsor.events.length > 0
+                      ? sponsor.events
+                      : [
+                          {
+                            event_id: sponsor.event_id,
+                            event_name:
+                              events.find(
+                                (e) => String(e.id) === String(sponsor.event_id),
+                              )?.name || `Event #${sponsor.event_id}`,
+                            via_alias_name: null,
+                          },
+                        ];
+                  const mergedCount = sponsor.merged_count ?? 0;
                   return (
                     <Card key={sponsor.id} className={cn("border")}>
                       <CardContent className="pt-4 pb-4">
@@ -661,9 +571,20 @@ export function AdminSponsorsView() {
                               {sponsor.name.charAt(0).toUpperCase()}
                             </div>
                             <div className="flex-1 min-w-0">
-                              <h3 className="text-m font-semibold text-foreground">
-                                {sponsor.name}
-                              </h3>
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <h3 className="text-m font-semibold text-foreground">
+                                  {sponsor.name}
+                                </h3>
+                                {mergedCount > 0 && (
+                                  <Badge
+                                    variant="outline"
+                                    className="text-xs gap-1 bg-muted/40 text-muted-foreground"
+                                  >
+                                    <GitMerge className="h-3 w-3" />
+                                    {mergedCount} merged
+                                  </Badge>
+                                )}
+                              </div>
                               <div className="flex flex-wrap gap-3 text-sm mt-2">
                                 {/* {sponsor.website_url && ( */}
                                 <a
@@ -706,11 +627,7 @@ export function AdminSponsorsView() {
                               <Button
                                 variant="secondary"
                                 size="sm"
-                                className={cn(
-                                  "text-xs border",
-                                  sponsor.auto_refresh === false &&
-                                    "bg-red-50 text-red-700 border-red-200 hover:bg-red-100",
-                                )}
+                                className="text-xs border"
                                 disabled={togglingId === sponsor.id}
                                 onClick={() =>
                                   handleToggleAutoRefresh(
@@ -721,12 +638,12 @@ export function AdminSponsorsView() {
                               >
                                 {sponsor.auto_refresh === false ? (
                                   <>
-                                    <ShieldOff className="h-3.5 w-3.5" />
+                                    <ShieldOff className="h-3.5 w-3.5 text-red-600" />
                                     Auto-refresh Off
                                   </>
                                 ) : (
                                   <>
-                                    <ShieldCheck className="h-3.5 w-3.5" />
+                                    <ShieldCheck className="h-3.5 w-3.5 text-green-600" />
                                     Auto-refresh On
                                   </>
                                 )}
@@ -761,45 +678,62 @@ export function AdminSponsorsView() {
                           </div>
                           <div className="flex items-center gap-2 text-muted-foreground">
                             <Newspaper className="h-4 w-4" />
-                            <span>Event Participation (1)</span>
+                            <span>Event Participation ({eventList.length})</span>
                           </div>
-                          <div className="border rounded-sm p-1 bg-muted">
-                            <div className="flex items-center justify-between gap-4">
-                              <div className="flex items-center gap-2">
-                                <Calendar className="h-4 w-4 text-muted-foreground" />
-                                <span className="font-medium text-sm text-foreground">
-                                  {event?.name || `Event #${sponsor.event_id}`}
-                                </span>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                {sponsor.tier && (
-                                  <Badge
-                                    className={cn(
-                                      tierColors[sponsor.tier] ||
-                                        "bg-red-100 text-gray-600",
-                                      "text-xs",
+                          <div className="space-y-1">
+                            {eventList.map((evt, idx) => (
+                              <div
+                                key={`${sponsor.id}-${evt.event_id ?? idx}-${idx}`}
+                                className="border rounded-sm p-1 bg-muted"
+                              >
+                                <div className="flex items-center justify-between gap-4">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <Calendar className="h-4 w-4 text-muted-foreground" />
+                                    <span className="font-medium text-sm text-foreground">
+                                      {evt.event_name ||
+                                        `Event #${evt.event_id}`}
+                                    </span>
+                                    {evt.via_alias_name && (
+                                      <Badge
+                                        variant="outline"
+                                        className="text-xs gap-1 bg-background text-muted-foreground"
+                                      >
+                                        via &quot;{evt.via_alias_name}&quot;
+                                      </Badge>
                                     )}
-                                  >
-                                    {sponsor.tier}
-                                  </Badge>
-                                )}
-                                {sponsor.updated_at && (
-                                  <span className="text-xs text-muted-foreground">
-                                    {new Date(
-                                      sponsor.updated_at,
-                                    ).toLocaleDateString()}
-                                  </span>
-                                )}
-                                {sponsor.changed && (
-                                  <Badge
-                                    variant="destructive"
-                                    className="text-xs"
-                                  >
-                                    Changed
-                                  </Badge>
-                                )}
+                                  </div>
+                                  <div className="flex items-center gap-2">
+                                    {sponsor.tier && (
+                                      <Badge
+                                        className={cn(
+                                          tierColors[sponsor.tier] ||
+                                            "bg-red-100 text-gray-600",
+                                          "text-xs",
+                                        )}
+                                      >
+                                        {sponsor.tier}
+                                      </Badge>
+                                    )}
+                                    {sponsor.updated_at && (
+                                      <span className="text-xs text-muted-foreground">
+                                        Updated{" "}
+                                        {new Date(
+                                          sponsor.updated_at,
+                                        ).toLocaleDateString()}
+                                      </span>
+                                    )}
+                                    {sponsor.changed && (
+                                      <Badge
+                                        variant="destructive"
+                                        className="text-xs"
+                                      >
+                                        Changed
+                                      </Badge>
+                                    )}
+                                  </div>
+                                </div>
                               </div>
-                            </div>
+                            ))}
                           </div>
                         </div>
                       </CardContent>

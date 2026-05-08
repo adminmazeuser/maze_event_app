@@ -9,7 +9,7 @@ import {
 } from "@/lib/kdl";
 
 const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
-const SCRAPE_EXPERT_ID = process.env.SCRAPE_EXPERT_ID || "347_0";
+const SCRAPE_EXPERT_ID = process.env.SCRAPE_EXPERT_ID || "1031_0";
 
 interface ExtractedSponsor {
   name: string;

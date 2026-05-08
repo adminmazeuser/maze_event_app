@@ -144,8 +144,8 @@ export function SubscriberEventsView() {
   ]);
 
   return (
-    <div className="h-screen overflow-hidden flex flex-col p-6">
-      <div className="space-y-5 flex-none">
+    <div className="flex flex-col p-6 space-y-5">
+      <div className="space-y-5">
         {/* Header */}
         <div>
           <h1 className="text-2xl font-bold text-foreground">My Events</h1>
@@ -260,8 +260,8 @@ export function SubscriberEventsView() {
         </div>
       </div>
 
-      <div className="rounded-lg border flex flex-col flex-1 min-h-0 overflow-hidden">
-        <div className="flex-none overflow-x-auto border-b bg-background">
+      <div className="rounded-lg border overflow-hidden bg-card">
+        <div className="overflow-x-auto border-b bg-background">
           <Table className="min-w-full table-fixed">
             <TableHeader className="bg-background">
               <TableRow className="bg-muted/40 hover:bg-muted/40">
@@ -285,8 +285,8 @@ export function SubscriberEventsView() {
           </Table>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto">
-          <div className="overflow-x-auto min-w-full min-h-0">
+        <div className="max-h-[50vh] min-h-[20vh] overflow-y-auto">
+          <div className="overflow-x-auto min-w-full">
             <Table className="min-w-full table-fixed">
               <TableBody>
                 {loading ? (
@@ -394,34 +394,38 @@ export function SubscriberEventsView() {
           </div>
         </div>
 
-        {!loading && pagination.total > 0 && (
-          <div className="flex-none border-t px-4 py-3 bg-muted/20">
-            <div className="flex items-center justify-between gap-4 flex-wrap">
-              <span className="text-sm text-muted-foreground">
-                Showing{" "}
-                <span className="font-medium text-foreground">
-                  {(page - 1) * ITEMS_PER_PAGE + 1}
-                </span>
-                {" – "}
-                <span className="font-medium text-foreground">
-                  {Math.min(page * ITEMS_PER_PAGE, pagination.total)}
-                </span>
-                {" of "}
-                <span className="font-medium text-foreground">
-                  {pagination.total}
-                </span>{" "}
-                event{pagination.total !== 1 ? "s" : ""}
-              </span>
-              <EventPagination
-                page={page}
-                totalPages={pagination.totalPages}
-                totalItems={pagination.total}
-                itemsPerPage={ITEMS_PER_PAGE}
-                onPageChange={handlePageChange}
-              />
-            </div>
+        <div className="border-t px-4 py-3 bg-muted/20">
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <span className="text-sm text-muted-foreground">
+              {pagination.total > 0 ? (
+                <>
+                  Showing{" "}
+                  <span className="font-medium text-foreground">
+                    {(page - 1) * ITEMS_PER_PAGE + 1}
+                  </span>
+                  {" – "}
+                  <span className="font-medium text-foreground">
+                    {Math.min(page * ITEMS_PER_PAGE, pagination.total)}
+                  </span>
+                  {" of "}
+                  <span className="font-medium text-foreground">
+                    {pagination.total}
+                  </span>{" "}
+                  event{pagination.total !== 1 ? "s" : ""}
+                </>
+              ) : (
+                <>0 events</>
+              )}
+            </span>
+            <EventPagination
+              page={page}
+              totalPages={Math.max(pagination.totalPages, 1)}
+              totalItems={pagination.total}
+              itemsPerPage={ITEMS_PER_PAGE}
+              onPageChange={handlePageChange}
+            />
           </div>
-        )}
+        </div>
       </div>
     </div>
   );

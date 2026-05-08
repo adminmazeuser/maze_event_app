@@ -24,7 +24,7 @@ export function SponsorsPageHeader({
           <p className="text-muted-foreground text-sm mt-0.5">{description}</p>
         )}
       </div>
-      <div className="flex items-center gap-1 rounded-lg border bg-muted p-1">
+      {/* <div className="flex items-center gap-1 rounded-lg border bg-muted p-1">
         <Button
           variant={view === "grouped" ? "default" : "ghost"}
           size="sm"
@@ -43,7 +43,7 @@ export function SponsorsPageHeader({
           <TableIcon className="h-4 w-4" />
           Table
         </Button>
-      </div>
+      </div> */}
     </div>
   );
 }

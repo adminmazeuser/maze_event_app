@@ -101,4 +101,12 @@
     @apply bg-background text-foreground;
     font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   }
+
+  input,
+  button,
+  select,
+  textarea,
+  optgroup {
+    font-family: inherit;
+  }
 }

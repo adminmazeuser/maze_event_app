@@ -12,218 +12,308 @@ const table = EVENTS_TABLE?.table_name || "events";
 
 export async function GET(request: NextRequest) {
   try {
-    console.log("\n================ GET EVENTS-WITH-SPONSORS API ================");
+    console.log(
+      "\n================ GET EVENTS-WITH-SPONSORS API ================",
+    );
 
     /**
      * ============================================================
-     * STEP 1: QUERY PARAMS
+     * QUERY PARAMS
      * ============================================================
      */
+
     const { searchParams } = new URL(request.url);
-    const page = Number(searchParams.get("page") || 1);
-    const limit = Number(searchParams.get("limit") || 10);
+
+    const page = Number(
+      searchParams.get("page") || 1,
+    );
+
+    const limit = Number(
+      searchParams.get("limit") || 10,
+    );
+
     const offset = (page - 1) * limit;
-    const roleParam = searchParams.get("role");
+
+    /**
+     * MULTIPLE SPONSOR FILTER
+     * Example:
+     * ?sponsors=Google,Microsoft
+     */
+
+    const sponsorsParam =
+      searchParams.get("sponsors");
+
+    const sponsorNames =
+      sponsorsParam
+        ?.split(",")
+        .map((s) => s.trim())
+        .filter(Boolean) || [];
 
     /**
      * ============================================================
-     * STEP 2: AUTH
+     * CONFIG
      * ============================================================
      */
+
+    const lakeName =
+      process.env.KDL_LAKEHOUSE || "mazeevents";
+
+    /**
+     * ============================================================
+     * AUTH
+     * ============================================================
+     */
+
     const token = await getToken();
 
-    let user: any = null;
-    let userId: string | number | null = null;
-    let effectiveRole: "admin" | "subscriber" | "public" = "public";
-
-    if (token) {
-      user = getUserDataFromCookie();
-
-      if (!user) {
-        try {
-          const kamanUser = await getKamanClient(token).users.getCurrentUser() as any;
-          user = {
-            id: String(kamanUser.id || kamanUser.sub || ""),
-            roles: Array.isArray(kamanUser.roles) ? kamanUser.roles : [],
-          };
-        } catch (e) {
-          console.error("Failed to fetch user:", e);
-        }
-      }
-
-      const decoded = decodeJWT(token);
-      userId = decoded?.id;
-
-      const roles: string[] = user?.roles?.map((r: any) => r.name) || [];
-      const isAdmin = roles.includes("Admin") || roles.includes("Client Administrator");
-      const isSubscriber = roles.includes("Subscriber");
-
-      /**
-       * ============================================================
-       * STEP 3: EFFECTIVE ROLE
-       * ============================================================
-       */
-      if (roleParam) {
-        switch (roleParam) {
-          case "admin":
-          case "Client Administrator":
-            if (!isAdmin) {
-              return NextResponse.json({ error: "Admin access denied" }, { status: 403 });
-            }
-            effectiveRole = "admin";
-            break;
-
-          case "subscriber":
-            if (!isSubscriber) {
-              return NextResponse.json({ error: "Subscriber access denied" }, { status: 403 });
-            }
-            effectiveRole = "subscriber";
-            break;
-
-          default:
-            return NextResponse.json({ error: `Invalid role '${roleParam}'` }, { status: 400 });
-        }
-      }
+    if (!token) {
+      return NextResponse.json(
+        {
+          error: "Authentication required",
+        },
+        {
+          status: 401,
+        },
+      );
     }
 
-    console.log({ userId, effectiveRole });
+    const kaman =
+      getKamanClient(token);
 
     /**
      * ============================================================
-     * STEP 4: EVENTS QUERY (same logic as /api/events)
+     * USER
      * ============================================================
      */
-    let whereClause = "";
-    if (roleParam && effectiveRole === "subscriber" && userId) {
-      whereClause = `WHERE ue.user_id = ${userId}`;
+
+    const kamanUser =
+      (await kaman.users.getCurrentUser()) as any;
+
+    const userId =
+      kamanUser?.id;
+
+    if (!userId) {
+      return NextResponse.json(
+        {
+          error: "User ID not found",
+        },
+        {
+          status: 400,
+        },
+      );
     }
 
-    const baseQuery = `
-      FROM "${schema}"."${table}" e
-      LEFT JOIN "${schema}"."user_events" ue
-        ON e.id = ue.event_id
-      ${whereClause}
+    /**
+     * ============================================================
+     * ROLE CHECK
+     * ============================================================
+     */
+
+    const roles: string[] =
+      Array.isArray(kamanUser.roles)
+        ? kamanUser.roles.map(
+            (r: any) => r.name,
+          )
+        : [];
+
+    if (
+      !roles.includes("Subscriber")
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Only subscribers can access this API",
+        },
+        {
+          status: 403,
+        },
+      );
+    }
+
+    /**
+     * ============================================================
+     * FILTERS
+     * ============================================================
+     */
+
+    const filters: string[] = [
+      `ue.user_id = ${userId}`,
+    ];
+
+    /**
+     * SPONSOR NAME FILTER
+     */
+
+    if (sponsorNames.length > 0) {
+      const sponsorConditions =
+        sponsorNames.map(
+          (name) => `
+            LOWER(
+              COALESCE(
+                s.mapped_sponsor_name,
+                s.name
+              )
+            ) LIKE LOWER(
+              '%${name.replace(/'/g, "''")}%'
+            )
+          `,
+        );
+
+      filters.push(`
+        (
+          ${sponsorConditions.join(" OR ")}
+        )
+      `);
+    }
+
+    const whereClause = `
+      WHERE ${filters.join(" AND ")}
     `;
 
-    const dataSQL = `
-      SELECT DISTINCT ON (e.id)
-        e.*,
+    /**
+     * ============================================================
+     * MAIN QUERY
+     * ============================================================
+     */
+
+    const sponsorsSQL = `
+      SELECT
+        s.id,
+        s.event_id,
+        s.name,
+        s.logo_url,
+        s.tier,
+        s.website_url,
+        s.changed,
+        s."linkdinUrl",
+        s."contactEmail",
+        s.mapped_sponsor_name,
+        s.created_at,
+        s.updated_at,
+
+        e.name AS event_name,
+        e.location,
+        e.start_date,
+        e.end_date,
+        e.status,
+
         ue.user_id,
-        ue.subscribed_at
-      ${baseQuery}
-      ORDER BY e.id, e.created_at DESC
+        ue.subscribed_at,
+
+        COUNT(*) OVER() AS total_count
+
+      FROM "main"."sponsors" s
+
+      INNER JOIN "main"."events" e
+        ON s.event_id = e.id
+
+      INNER JOIN "main"."user_events" ue
+        ON ue.event_id = e.id
+
+      ${whereClause}
+
+      ORDER BY
+        CAST(s.id AS INTEGER) ASC
+
       LIMIT ${limit}
       OFFSET ${offset}
     `;
 
-    const countSQL = `
-      SELECT COUNT(DISTINCT e.id) AS total
-      ${baseQuery}
-    `;
-
-    const kaman = getKamanClient(token || undefined);
-
-    const [eventsResult, totalResult] = await Promise.all([
-      kaman.kdl.executeSQL(dataSQL, lakeName),
-      kaman.kdl.executeSQL(countSQL, lakeName),
-    ]);
-
-    const total = Number((totalResult?.data?.[0] as any)?.total || 0);
-    const events: any = eventsResult?.data || [];
+    console.log(
+      "Optimized Sponsors SQL:",
+      sponsorsSQL,
+    );
 
     /**
      * ============================================================
-     * STEP 5: FETCH SPONSORS FOR THOSE EVENTS
+     * EXECUTE SINGLE QUERY
      * ============================================================
      */
-    let sponsors: any[] = [];
 
-    if (events.length > 0) {
-      const eventIds = [...new Set(events.map((e: any) => String(e.id)))];
-      const idList = eventIds.map((id) => `'${id}'`).join(", ");
+    const result =
+      await kaman.kdl.executeSQL(
+        sponsorsSQL,
+        lakeName,
+      );
 
-      try {
-        const sponsorsResult = await kaman.kdl.executeSQL(
-  `
-  SELECT DISTINCT ON (
-    s.event_id,
-    COALESCE(s.mapped_sponsor_name, s.name)
-  )
-    s.id,
-    s.event_id,
-    s.name,
-    s.logo_url,
-    s.tier,
-    s.website_url,
-    s.changed,
-    s."linkdinUrl",
-    s."contactEmail",
-    s.mapped_sponsor_name,
-    s.created_at,
-    s.updated_at,
-
-    e.name AS event_name,
-    e.location,
-    e.start_date,
-    e.end_date,
-
-    ue.user_id,
-    ue.subscribed_at
-
-  FROM "main"."sponsors" s
-
-  INNER JOIN "main"."events" e
-    ON CAST(s.event_id AS VARCHAR) = CAST(e.id AS VARCHAR)
-
-  INNER JOIN "main"."user_events" ue
-    ON CAST(ue.event_id AS VARCHAR) = CAST(e.id AS VARCHAR)
-
-  WHERE ue.user_id = ${userId}
-
-  ORDER BY
-    s.event_id,
-    COALESCE(s.mapped_sponsor_name, s.name),
-    (s.mapped_sponsor_name IS NOT NULL) DESC,
-    s.created_at DESC
-  `,
-  lakeName
-);
-        sponsors = sponsorsResult?.data || [];
-      } catch (e: any) {
-        console.log("Sponsors fetch failed (table may not exist):", e?.message);
-      }
-    }
-
-    console.log(`Events: ${events.length}, Sponsors: ${sponsors.length}`);
+    const sponsors =
+      result?.data || [];
 
     /**
      * ============================================================
-     * STEP 6: RESPONSE
+     * TOTAL COUNT
      * ============================================================
      */
+
+    const total =
+      sponsors.length > 0
+        ? Number(
+            (sponsors[0] as any)
+              ?.total_count || 0,
+          )
+        : 0;
+
+    /**
+     * REMOVE total_count FROM RESPONSE
+     */
+
+    const cleanedSponsors =
+      sponsors.map(
+        ({
+          total_count,
+          ...rest
+        }: any) => rest,
+      );
+
+    /**
+     * ============================================================
+     * RESPONSE
+     * ============================================================
+     */
+
     return NextResponse.json({
-      // data: events,
-      sponsors,
+      sponsors: cleanedSponsors,
+
+      filters: {
+        sponsors: sponsorNames,
+      },
+
       pagination: {
         page,
         limit,
         total,
-        totalPages: Math.ceil(total / limit),
+        totalPages:
+          Math.ceil(
+            total / limit,
+          ),
       },
+
       meta: {
         userId,
-        effectiveRole,
       },
     });
-
   } catch (error: any) {
-    console.error("Error in events-with-sponsors:", error);
+    console.error(
+      "\n================ API ERROR ================",
+    );
+
+    console.error(error);
+
     return NextResponse.json(
       {
-        error: error?.status === 401 ? "Authentication required" : "Failed to retrieve data",
-        details: error?.message || "Unknown error",
+        error:
+          error?.status === 401
+            ? "Authentication required"
+            : "Failed to retrieve sponsors",
+
+        details:
+          error?.message ||
+          "Unknown error",
       },
-      { status: error?.status || 500 }
+      {
+        status:
+          error?.status || 500,
+      },
     );
   }
 }

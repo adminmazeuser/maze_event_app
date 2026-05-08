@@ -25,7 +25,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Trash2, Plus, Save, ChevronLeft, ChevronRight } from "lucide-react";
+import { Trash2, Plus, Save, ChevronLeft, ChevronRight, Tag } from "lucide-react";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -35,12 +35,11 @@ interface SponsorTier {
   monetary_value: number;
 }
 
-// One row in the mapping table: a found name + which canonical tier it maps to
 interface MappingRow {
   foundName: string;
-  mapsTo: string;       // canonical tier_name, empty string = unmapped
+  mapsTo: string;
   monetaryValue: number;
-  existingId: number | null; // null = not yet saved
+  existingId: number | null;
   isDirty: boolean;
 }
 
@@ -62,65 +61,73 @@ export default function SettingsPage() {
   const [mappings, setMappings] = useState<MappingRow[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Add-tier dialog
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [formData, setFormData] = useState({ name: "", monetaryValue: 0 });
   const [formError, setFormError] = useState<string | null>(null);
   const [formSaving, setFormSaving] = useState(false);
 
-  // Save changes state
   const [saving, setSaving] = useState(false);
-
-  // Mapping table pagination
   const [mappingPage, setMappingPage] = useState(1);
+
+  // Incrementing this triggers the effect to re-fetch without calling setState
+  // synchronously inside the effect body (which the linter forbids).
+  const [refreshKey, setRefreshKey] = useState(0);
 
   // ── Load data ──────────────────────────────────────────────────────────────
 
-  const loadData = useCallback(async () => {
+  // Called from handlers (button clicks), never from an effect.
+  // Setting loading=true here is safe because it happens inside an event handler.
+  const loadData = useCallback(() => {
     setLoading(true);
-    try {
-      const [tiersRes, mappingsRes, sponsorTiersRes] = await Promise.all([
-        apiFetch<{ data: SponsorTier[] }>("/api/tiers"),
-        apiFetch<{ data: { id: number; found_name: string; tier_name: string; monetary_value: number }[] }>("/api/tier-mapping"),
-        apiFetch<{ data: string[] }>("/api/sponsor-tiers"),
-      ]);
-
-      setTiers(tiersRes.data);
-
-      // Build a lookup: foundName (lowercase) → existing mapping record
-      const existingByName = new Map(
-        mappingsRes.data.map((m) => [m.found_name.toLowerCase(), m]),
-      );
-
-      // Union of all found names (from sponsors) + any already mapped names
-      const allFoundNames = new Set<string>([
-        ...sponsorTiersRes.data,
-        ...mappingsRes.data.map((m) => m.found_name),
-      ]);
-
-      const rows: MappingRow[] = Array.from(allFoundNames).map((name) => {
-        const existing = existingByName.get(name.toLowerCase());
-        return {
-          foundName: name,
-          mapsTo: existing?.tier_name ?? "",
-          monetaryValue: existing?.monetary_value ?? 0,
-          existingId: existing?.id ?? null,
-          isDirty: false,
-        };
-      });
-
-      setMappings(rows);
-      setMappingPage(1);
-    } catch (err) {
-      console.error("Failed to load settings:", err);
-    } finally {
-      setLoading(false);
-    }
+    setRefreshKey((k) => k + 1);
   }, []);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    let active = true;
+
+    async function fetchAll() {
+      try {
+        // All setState calls happen after this await — no synchronous setState
+        // in the effect body, which satisfies the linter rule.
+        const [tiersRes, mappingsRes, sponsorTiersRes] = await Promise.all([
+          apiFetch<{ data: SponsorTier[] }>("/api/tiers"),
+          apiFetch<{ data: { id: number; found_name: string; tier_name: string; monetary_value: number }[] }>("/api/tier-mapping"),
+          apiFetch<{ data: string[] }>("/api/sponsor-tiers"),
+        ]);
+
+        if (!active) return;
+
+        const existingByName = new Map(
+          mappingsRes.data.map((m) => [m.found_name.toLowerCase(), m]),
+        );
+        const allFoundNames = new Set<string>([
+          ...sponsorTiersRes.data,
+          ...mappingsRes.data.map((m) => m.found_name),
+        ]);
+        const rows: MappingRow[] = Array.from(allFoundNames).map((name) => {
+          const existing = existingByName.get(name.toLowerCase());
+          return {
+            foundName: name,
+            mapsTo: existing?.tier_name ?? "",
+            monetaryValue: existing?.monetary_value ?? 0,
+            existingId: existing?.id ?? null,
+            isDirty: false,
+          };
+        });
+
+        setTiers(tiersRes.data);
+        setMappings(rows);
+        setMappingPage(1);
+      } catch (err) {
+        console.error("Failed to load settings:", err);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void fetchAll();
+    return () => { active = false; };
+  }, [refreshKey]);
 
   // ── Tier CRUD ──────────────────────────────────────────────────────────────
 
@@ -130,19 +137,11 @@ export default function SettingsPage() {
     setIsDialogOpen(true);
   };
 
-  const handleCloseDialog = () => {
-    setIsDialogOpen(false);
-  };
+  const handleCloseDialog = () => setIsDialogOpen(false);
 
   const handleAddTier = async () => {
-    if (!formData.name.trim()) {
-      setFormError("Please enter a tier name");
-      return;
-    }
-    if (formData.monetaryValue <= 0) {
-      setFormError("Please enter a valid monetary value");
-      return;
-    }
+    if (!formData.name.trim()) { setFormError("Please enter a tier name"); return; }
+    if (formData.monetaryValue <= 0) { setFormError("Please enter a valid monetary value"); return; }
 
     setFormSaving(true);
     setFormError(null);
@@ -150,10 +149,7 @@ export default function SettingsPage() {
       await apiFetch("/api/tiers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          tier_name: formData.name.trim(),
-          monetary_value: formData.monetaryValue,
-        }),
+        body: JSON.stringify({ tier_name: formData.name.trim(), monetary_value: formData.monetaryValue }),
       });
       handleCloseDialog();
       await loadData();
@@ -183,37 +179,22 @@ export default function SettingsPage() {
     setMappings((prev) =>
       prev.map((m) =>
         m.foundName === foundName
-          ? {
-              ...m,
-              mapsTo,
-              monetaryValue: selectedTier?.monetary_value ?? 0,
-              isDirty: true,
-            }
+          ? { ...m, mapsTo, monetaryValue: selectedTier?.monetary_value ?? 0, isDirty: true }
           : m,
       ),
     );
   };
 
-  // Save all dirty mapping rows to the API
   const handleSaveChanges = async () => {
     const dirty = mappings.filter((m) => m.isDirty);
-    if (dirty.length === 0) {
-      alert("No changes to save.");
-      return;
-    }
+    if (dirty.length === 0) { alert("No changes to save."); return; }
 
     setSaving(true);
     try {
       for (const row of dirty) {
-        // If previously saved, delete the old record first
         if (row.existingId !== null) {
-          await apiFetch(
-            `/api/tier-mapping?found_name=${encodeURIComponent(row.foundName)}`,
-            { method: "DELETE" },
-          );
+          await apiFetch(`/api/tier-mapping?found_name=${encodeURIComponent(row.foundName)}`, { method: "DELETE" });
         }
-
-        // Only create a new mapping if a tier was selected
         if (row.mapsTo) {
           const tier = tiers.find((t) => t.tier_name === row.mapsTo);
           if (tier) {
@@ -246,74 +227,108 @@ export default function SettingsPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center h-full text-muted-foreground">
+      <div className="flex items-center justify-center h-full text-muted-foreground text-sm">
         Loading settings…
       </div>
     );
   }
 
   return (
-    <div className="h-full flex flex-col overflow-hidden p-6 gap-6">
-      {/* Header */}
-      <div className="flex items-center justify-between flex-shrink-0">
-        <div className="space-y-2">
-          <h1 className="text-3xl font-bold tracking-tight">Settings</h1>
-          <p className="text-muted-foreground">
+    <div className="h-full flex flex-col overflow-hidden bg-muted/20">
+
+      {/* ── Page Header ── */}
+      <div className="flex-shrink-0 flex items-center justify-between px-8 py-5 bg-background border-b">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-foreground">Settings</h1>
+          <p className="mt-0.5 text-sm text-muted-foreground">
             Manage sponsor tiers and their monetary values shown to subscribers.
           </p>
         </div>
-        <Button onClick={handleSaveChanges} className="gap-2" size="lg" disabled={saving}>
-          <Save className="h-5 w-5" />
+        <Button
+          onClick={handleSaveChanges}
+          disabled={saving}
+          className="gap-2 bg-blue-600 hover:bg-blue-700 text-white font-medium px-5"
+        >
+          <Save className="h-4 w-4" />
           {saving ? "Saving…" : "Save Changes"}
         </Button>
       </div>
 
-      {/* Sponsor Tiers Section */}
-      <div className="space-y-4 flex-shrink-0">
-        <div className="flex items-center justify-between">
-          <div className="space-y-1">
-            <h2 className="text-xl font-semibold flex items-center gap-2">
-              <span className="text-2xl">🏆</span> Sponsor Tiers
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              Define the canonical tier names and their monetary value (USD) shown to subscribers.
-            </p>
-          </div>
-          <Button onClick={handleOpenDialog} className="gap-2">
-            <Plus className="h-4 w-4" />
-            Add Tier
-          </Button>
-        </div>
+      {/* ── Scrollable body ── */}
+      <div className="flex-1 overflow-y-auto px-8 py-7 flex flex-col gap-7 min-h-0">
 
-        <div className="border rounded-lg overflow-hidden">
+        {/* ── Sponsor Tiers card ── */}
+        <div className="bg-background border rounded-xl shadow-sm overflow-hidden flex-shrink-0">
+
+          {/* Card header */}
+          <div className="flex items-center justify-between px-6 py-4 border-b">
+            <div>
+              <h2 className="text-base font-semibold flex items-center gap-2 text-foreground">
+                <Tag className="h-4 w-4 text-muted-foreground" />
+                Sponsor Tiers
+              </h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Define the canonical tier names and their monetary value (USD) shown to subscribers.
+              </p>
+            </div>
+            <Button
+              onClick={handleOpenDialog}
+              className="gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium h-9 px-4"
+            >
+              <Plus className="h-4 w-4" />
+              Add Tier
+            </Button>
+          </div>
+
+          {/* Table */}
           <Table>
             <TableHeader>
-              <TableRow>
-                <TableHead>Shown Name</TableHead>
-                <TableHead>Monetary Value (USD)</TableHead>
-                <TableHead className="w-20">Actions</TableHead>
+              <TableRow className="bg-muted/30 hover:bg-muted/30">
+                <TableHead className="pl-6 text-xs font-semibold uppercase tracking-wider text-muted-foreground h-10">
+                  Shown Name
+                </TableHead>
+                <TableHead className="text-xs font-semibold uppercase tracking-wider text-muted-foreground h-10">
+                  Monetary Value (USD)
+                </TableHead>
+                <TableHead className="w-24 text-xs font-semibold uppercase tracking-wider text-muted-foreground h-10">
+                  Actions
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {tiers.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={3} className="text-center text-muted-foreground py-8">
+                  <TableCell colSpan={3} className="text-center text-muted-foreground py-10 text-sm">
                     No tiers yet. Click &quot;Add Tier&quot; to create one.
                   </TableCell>
                 </TableRow>
               ) : (
                 tiers.map((tier) => (
-                  <TableRow key={tier.id}>
-                    <TableCell className="font-medium">{tier.tier_name}</TableCell>
-                    <TableCell>
-                      <span className="flex items-center gap-1">
-                        ${Number(tier.monetary_value).toLocaleString()}
-                      </span>
+                  <TableRow key={tier.id} className="hover:bg-muted/20 border-b last:border-0">
+                    {/* Shown Name — input-style box */}
+                    <TableCell className="pl-6 py-3">
+                      <div className="inline-flex items-center border border-border rounded-md px-3 py-1.5 text-sm font-medium bg-background text-foreground min-w-[180px]">
+                        {tier.tier_name}
+                      </div>
                     </TableCell>
-                    <TableCell>
+
+                    {/* Monetary Value — prefix-box style */}
+                    <TableCell className="py-3">
+                      <div className="inline-flex items-center border border-border rounded-md overflow-hidden bg-background text-sm">
+                        <span className="px-2.5 py-1.5 bg-muted text-muted-foreground border-r border-border select-none">
+                          $
+                        </span>
+                        <span className="px-3 py-1.5 font-medium text-foreground min-w-[72px]">
+                          {Number(tier.monetary_value).toLocaleString()}
+                        </span>
+                      </div>
+                    </TableCell>
+
+                    {/* Delete */}
+                    <TableCell className="py-3">
                       <button
                         onClick={() => handleDeleteTier(tier.id)}
-                        className="text-destructive hover:text-destructive/80"
+                        className="text-rose-500 hover:text-rose-600 transition-colors p-1 rounded hover:bg-rose-50"
                         title="Delete tier"
                       >
                         <Trash2 className="h-4 w-4" />
@@ -325,62 +340,76 @@ export default function SettingsPage() {
             </TableBody>
           </Table>
         </div>
-      </div>
 
-      {/* Tier Name Mapping Section — fills remaining height, scrolls internally */}
-      <div className="flex flex-col flex-1 min-h-0 gap-4">
-        <div className="flex-shrink-0 space-y-1">
-          <h2 className="text-xl font-semibold">Tier Name Mapping</h2>
-          <p className="text-sm text-muted-foreground">
-            Sponsor tier names discovered while refreshing event data. Map each found name to a shown tier.
-          </p>
-        </div>
+        {/* ── Tier Name Mapping card — fills remaining height, scrolls internally ── */}
+        <div className="bg-background border rounded-xl shadow-sm overflow-hidden flex flex-col flex-1 min-h-0">
 
-        <div className="border rounded-lg overflow-hidden flex flex-col flex-1 min-h-0">
-          {/* Table with sticky header and scrollable body */}
+          {/* Card header */}
+          <div className="flex-shrink-0 px-6 py-4 border-b">
+            <h2 className="text-base font-semibold text-foreground">Tier Name Mapping</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Sponsor tier names discovered while refreshing event data. Map each found name to a shown tier.
+            </p>
+          </div>
+
+          {/* Scrollable table body */}
           <div className="overflow-y-auto flex-1">
             <Table>
-              <TableHeader className="sticky top-0 z-10 bg-background shadow-[0_1px_0_0_hsl(var(--border))]">
-                <TableRow>
-                  <TableHead>Found Name (from refreshed events)</TableHead>
-                  <TableHead>Maps To (Shown Tier)</TableHead>
-                  <TableHead>Monetary Value</TableHead>
+              <TableHeader className="sticky top-0 z-10 bg-muted/30 shadow-[0_1px_0_0_hsl(var(--border))]">
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="pl-6 text-xs font-semibold uppercase tracking-wider text-muted-foreground h-10">
+                    Found Name (from refreshed events)
+                  </TableHead>
+                  <TableHead className="text-xs font-semibold uppercase tracking-wider text-muted-foreground h-10">
+                    Maps To (Shown Tier)
+                  </TableHead>
+                  <TableHead className="text-xs font-semibold uppercase tracking-wider text-muted-foreground h-10">
+                    Monetary Value
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {paginatedMappings.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={3} className="text-center text-muted-foreground py-8">
+                    <TableCell colSpan={3} className="text-center text-muted-foreground py-10 text-sm">
                       No sponsor tier names found yet.
                     </TableCell>
                   </TableRow>
                 ) : (
                   paginatedMappings.map((mapping) => (
-                    <TableRow key={mapping.foundName}>
-                      <TableCell className="font-medium">{mapping.foundName}</TableCell>
-                      <TableCell>
+                    <TableRow key={mapping.foundName} className="hover:bg-muted/20 border-b last:border-0">
+
+                      {/* Found name — badge/chip */}
+                      <TableCell className="pl-6 py-3">
+                        <span className="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-semibold bg-secondary text-secondary-foreground border border-border tracking-wide">
+                          {mapping.foundName}
+                        </span>
+                      </TableCell>
+
+                      {/* Maps To — select */}
+                      <TableCell className="py-3">
                         <Select
                           value={mapping.mapsTo}
-                          onValueChange={(value) =>
-                            handleMappingChange(mapping.foundName, value)
-                          }
+                          onValueChange={(value) => handleMappingChange(mapping.foundName, value)}
                         >
-                          <SelectTrigger className="w-40">
+                          <SelectTrigger className="w-44 h-8 text-sm">
                             <SelectValue placeholder="Select tier" />
                           </SelectTrigger>
                           <SelectContent>
                             {tiers.map((tier) => (
-                              <SelectItem key={tier.id} value={tier.tier_name}>
+                              <SelectItem key={tier.id} value={tier.tier_name} className="text-sm">
                                 {tier.tier_name}
                               </SelectItem>
                             ))}
                           </SelectContent>
                         </Select>
                       </TableCell>
-                      <TableCell>
+
+                      {/* Monetary Value */}
+                      <TableCell className="py-3 text-sm font-semibold text-emerald-600 dark:text-emerald-400">
                         {mapping.monetaryValue > 0
                           ? `$${Number(mapping.monetaryValue).toLocaleString()}`
-                          : "—"}
+                          : <span className="text-muted-foreground font-normal">—</span>}
                       </TableCell>
                     </TableRow>
                   ))
@@ -390,14 +419,14 @@ export default function SettingsPage() {
           </div>
 
           {/* Pagination bar */}
-          <div className="flex-shrink-0 border-t px-4 py-3 flex items-center justify-between text-sm text-muted-foreground">
-            <span>
+          <div className="flex-shrink-0 border-t bg-muted/10 px-6 py-3 flex items-center justify-between">
+            <span className="text-xs text-muted-foreground">
               {mappings.length === 0
                 ? "No entries"
                 : `${(mappingPage - 1) * MAPPING_PAGE_SIZE + 1}–${Math.min(
                     mappingPage * MAPPING_PAGE_SIZE,
                     mappings.length,
-                  )} of ${mappings.length}`}
+                  )} of ${mappings.length} entries`}
             </span>
             <div className="flex items-center gap-2">
               <Button
@@ -407,9 +436,9 @@ export default function SettingsPage() {
                 onClick={() => setMappingPage((p) => Math.max(1, p - 1))}
                 disabled={mappingPage === 1}
               >
-                <ChevronLeft className="h-4 w-4" />
+                <ChevronLeft className="h-3.5 w-3.5" />
               </Button>
-              <span>
+              <span className="text-xs text-muted-foreground min-w-[90px] text-center">
                 Page {mappingPage} of {totalMappingPages}
               </span>
               <Button
@@ -419,62 +448,58 @@ export default function SettingsPage() {
                 onClick={() => setMappingPage((p) => Math.min(totalMappingPages, p + 1))}
                 disabled={mappingPage === totalMappingPages}
               >
-                <ChevronRight className="h-4 w-4" />
+                <ChevronRight className="h-3.5 w-3.5" />
               </Button>
             </div>
           </div>
         </div>
-      </div>
 
-      {/* Add Sponsor Tier Dialog */}
+      </div>{/* end scrollable body */}
+
+      {/* ── Add Tier Dialog ── */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent>
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Add Sponsor Tier</DialogTitle>
+            <DialogTitle className="text-base font-semibold">Add Sponsor Tier</DialogTitle>
           </DialogHeader>
 
-          <div className="space-y-6">
-            {/* Tier Name */}
-            <div className="space-y-2">
-              <Label htmlFor="tier-name">Tier Name</Label>
+          <div className="space-y-5 pt-1">
+            <div className="space-y-1.5">
+              <Label htmlFor="tier-name" className="text-sm font-medium">Tier Name</Label>
               <Input
                 id="tier-name"
                 placeholder="e.g. Platinum"
                 value={formData.name}
-                onChange={(e) =>
-                  setFormData({ ...formData, name: e.target.value })
-                }
+                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                className="h-9 text-sm"
               />
             </div>
 
-            {/* Monetary Value */}
-            <div className="space-y-2">
-              <Label htmlFor="monetary-value">Monetary Value (USD)</Label>
-              <Input
-                id="monetary-value"
-                placeholder="e.g. 50000"
-                type="number"
-                min="0"
-                value={formData.monetaryValue || ""}
-                onChange={(e) =>
-                  setFormData({
-                    ...formData,
-                    monetaryValue: parseFloat(e.target.value) || 0,
-                  })
-                }
-              />
+            <div className="space-y-1.5">
+              <Label htmlFor="monetary-value" className="text-sm font-medium">Monetary Value (USD)</Label>
+              <div className="flex items-center border border-border rounded-md overflow-hidden bg-background focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-0">
+                <span className="px-3 py-2 bg-muted text-muted-foreground text-sm border-r border-border select-none">$</span>
+                <Input
+                  id="monetary-value"
+                  placeholder="e.g. 50000"
+                  type="number"
+                  min="0"
+                  value={formData.monetaryValue || ""}
+                  onChange={(e) => setFormData({ ...formData, monetaryValue: parseFloat(e.target.value) || 0 })}
+                  className="border-0 shadow-none h-9 text-sm focus-visible:ring-0 rounded-none"
+                />
+              </div>
             </div>
 
             {formError && (
-              <p className="text-sm text-destructive">{formError}</p>
+              <p className="text-xs text-destructive">{formError}</p>
             )}
 
-            {/* Action Buttons */}
-            <div className="flex gap-2 justify-end pt-4">
-              <Button variant="outline" onClick={handleCloseDialog} disabled={formSaving}>
+            <div className="flex gap-2 justify-end pt-2">
+              <Button variant="outline" onClick={handleCloseDialog} disabled={formSaving} className="h-9 text-sm">
                 Cancel
               </Button>
-              <Button onClick={handleAddTier} disabled={formSaving}>
+              <Button onClick={handleAddTier} disabled={formSaving} className="h-9 text-sm bg-blue-600 hover:bg-blue-700 text-white">
                 {formSaving ? "Adding…" : "Add Tier"}
               </Button>
             </div>

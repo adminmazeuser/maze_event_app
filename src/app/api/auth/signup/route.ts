@@ -35,6 +35,7 @@ export async function POST(request: NextRequest) {
       username: username,
       roles: [73],
     };
+console.log(signupPayload,"==================sign payload.");
 
     const signupResponse = await axios.post(
       "https://kaman.in/api/auth/auth/invite-user",
@@ -46,6 +47,7 @@ export async function POST(request: NextRequest) {
         },
       },
     );
+console.log("Sign up response",signupResponse);
 
     // Step 3: Store user in local KDL database (optional, for local tracking)
     return NextResponse.json(

@@ -11,7 +11,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
-import { CalendarDays, Lock, MapPin } from "lucide-react";
+import { CalendarDays, MapPin } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SubscribeEvent } from "./types";
 
@@ -105,19 +105,20 @@ export function EventsTable({
                 events.map((event) => {
                   const isUserEvent = !!event.isSubscribe;
                   const isChecked = selected.has(event.id);
+                  const willRemove = isUserEvent && !isChecked;
 
                   return (
                     <TableRow
                       key={event.id}
                       className={cn(
                         "transition-colors",
-                        isChecked && !isUserEvent && "bg-blue-50/50 hover:bg-blue-50/70"
+                        isChecked && !isUserEvent && "bg-blue-50/50 hover:bg-blue-50/70",
+                        willRemove && "bg-red-50/50 hover:bg-red-50/70"
                       )}
                     >
                       <TableCell className="text-left">
                         <Checkbox
                           checked={isChecked}
-                          disabled={isUserEvent}
                           onCheckedChange={() => onCheck(event.id)}
                         />
                       </TableCell>
@@ -128,9 +129,6 @@ export function EventsTable({
                             <span className="font-medium text-sm leading-snug">
                               {event.name}
                             </span>
-                            {isUserEvent && (
-                              <Lock className="h-3 w-3 text-muted-foreground shrink-0" />
-                            )}
                           </div>
                           {event.description && (
                             <span className="text-xs text-muted-foreground line-clamp-1 max-w-xs">

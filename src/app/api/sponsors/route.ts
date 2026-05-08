@@ -9,11 +9,40 @@ import {
   tableExists,
   TABLES,
 } from "@/lib/kdl";
-import { getToken, getUserDataFromCookie } from "@/lib/auth";
-import { decodeJWT } from "@/util";
+import { getToken } from "@/lib/auth";
 
 const SPONSORS_TABLE = TABLES.find((t) => t.table_name === "sponsors");
 const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
+
+interface EventInfo {
+  event_id: string | number | null;
+  event_name: string | null;
+  event_location: string | null;
+  event_start_date: string | null;
+  event_end_date: string | null;
+  event_sponsors_portal_link: string | null;
+  event_status: string | null;
+  event_user_id?: number | null;
+  user_id?: number | null;
+  via_alias_name?: string | null;
+}
+
+interface SponsorOutput {
+  id: number;
+  event_id: number;
+  name: string;
+  logo_url: string | null;
+  website_url: string | null;
+  contactEmail: string | null;
+  description: string | null;
+  mapped_tier_name: string | null;
+  merged_count: number;
+  created_at: string | null;
+  updated_at: string | null;
+  events: EventInfo[];
+}
+
+type RawSponsorRow = Record<string, unknown>;
 
 export async function GET(request: NextRequest) {
   try {
@@ -24,47 +53,25 @@ export async function GET(request: NextRequest) {
      * STEP 1: QUERY PARAMS
      * ============================================================
      */
-
     console.log("STEP 1: Parsing query params");
-
     const { searchParams } = new URL(request.url);
-
-    console.log("Raw URL:", request.url);
-
     const page = parseInt(searchParams.get("page") || "1", 10);
-    console.log("page:", page);
-
     const limit = parseInt(searchParams.get("limit") || "100", 10);
-    console.log("limit:", limit);
-
     const offset = (page - 1) * limit;
-    console.log("offset:", offset);
-
     const eventId = searchParams.get("event_id");
-    console.log("eventId:", eventId);
-
     const tier = searchParams.get("tier");
-    console.log("tier:", tier);
-
     const changed = searchParams.get("changed");
-    console.log("changed:", changed);
+    console.log({ page, limit, offset, eventId, tier, changed });
 
     /**
      * ============================================================
      * STEP 2: AUTH
      * ============================================================
      */
-
     console.log("\nSTEP 2: Getting auth token");
-
     const token = await getToken();
-    console.log("Token:", token);
-
-    console.log("token exists:", !!token);
-
     if (!token) {
       console.log("No token found");
-
       return NextResponse.json(
         { error: "Authentication required" },
         { status: 401 },
@@ -76,358 +83,414 @@ export async function GET(request: NextRequest) {
      * STEP 3: RESOLVE USER + EFFECTIVE ROLE
      * ============================================================
      */
-
     console.log("\nSTEP 3: Resolving user");
-
-    let user: any = getUserDataFromCookie();
-
-    console.log("User from cookie:", user);
-
-    if (!user) {
-      console.log("User not found in cookie, fetching from Kaman API");
-
-      try {
-        const kamanUser = (await getKamanClient(
-          token,
-        ).users.getCurrentUser()) as any;
-
-        console.log("Kaman user response:", kamanUser);
-
-        user = {
-          id: String(kamanUser.id || kamanUser.sub || ""),
-          roles: Array.isArray(kamanUser.roles) ? kamanUser.roles : [],
-        };
-
-        console.log("Normalized user:", user);
-      } catch (e) {
-        console.error("Failed to fetch user from API:", e);
-      }
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let user: any;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const kamanUser: any = await getKamanClient(token).users.getCurrentUser();
+      console.log("kamanUser:", kamanUser);
+      user = {
+        id: kamanUser?.id,
+        email: kamanUser?.email,
+        name: kamanUser?.name || "",
+        username: kamanUser?.username || "",
+        roles: Array.isArray(kamanUser?.roles) ? kamanUser.roles : [],
+        clientId: kamanUser?.clientId,
+        organizationId: kamanUser?.organizationId,
+      };
+    } catch (e) {
+      console.error("Failed to fetch user from API:", e);
     }
+    console.log("user:", user);
 
-    console.log("Decoding JWT");
-
-    const decoded = decodeJWT(token);
-
-    console.log("Decoded JWT:", decoded);
-
-    const userId: string | number | null = decoded?.id ?? null;
-
-    console.log("Resolved userId:", userId);
-
-    const roleNames: string[] = user?.roles?.map((r: any) => r.name) || [];
-
-    console.log("roleNames:", roleNames);
-
+    const roleNames: string[] = user?.roles?.map((r: { name: string }) => r.name) ?? [];
     const isAdmin =
-      roleNames.includes("Admin") || roleNames.includes("Client Administrator");
-
-    console.log("isAdmin:", isAdmin);
-
-    const effectiveRole: "admin" | "subscriber" = isAdmin
-      ? "admin"
-      : "subscriber";
-
-    console.log("effectiveRole:", effectiveRole);
+      roleNames.includes("Admin") ||
+      roleNames.includes("Client Administrator") ||
+      roleNames.includes("Administrator");
+    const effectiveRole: "admin" | "subscriber" = isAdmin ? "admin" : "subscriber";
+    console.log({ userId: user?.id, roleNames, effectiveRole });
 
     /**
      * ============================================================
      * STEP 4: BUILD EXTRA FILTERS
+     * Applied to the canonical sponsor's own fields inside the CTE.
      * ============================================================
      */
-
     console.log("\nSTEP 4: Building filters");
-
-    const aliasedFilters: string[] = [];
-
-    if (eventId) {
-      aliasedFilters.push(`s.event_id = ${eventId}`);
-      console.log("Added aliased event filter");
-    }
-
-    if (tier) {
-      aliasedFilters.push(`s.tier = '${tier.replace(/'/g, "''")}'`);
-
-      console.log("Added aliased tier filter");
-    }
-
-    if (changed === "true") {
-      aliasedFilters.push(`s.changed = true`);
-
-      console.log("Added aliased changed=true filter");
-    }
-
-    if (changed === "false") {
-      aliasedFilters.push(`s.changed = false`);
-
-      console.log("Added aliased changed=false filter");
-    }
-
-    console.log("aliasedFilters:", aliasedFilters);
-
-    const plainFilters: string[] = [];
-
-    if (eventId) {
-      plainFilters.push(`event_id = ${eventId}`);
-
-      console.log("Added plain event filter");
-    }
-
-    if (tier) {
-      plainFilters.push(`tier = '${tier.replace(/'/g, "''")}'`);
-
-      console.log("Added plain tier filter");
-    }
-
-    if (changed === "true") {
-      plainFilters.push(`changed = true`);
-
-      console.log("Added plain changed=true filter");
-    }
-
-    if (changed === "false") {
-      plainFilters.push(`changed = false`);
-
-      console.log("Added plain changed=false filter");
-    }
-
-    console.log("plainFilters:", plainFilters);
+    const cteFilters: string[] = [];
+    if (eventId) cteFilters.push(`s.event_id = ${eventId}`);
+    if (tier) cteFilters.push(`s.tier = '${tier.replace(/'/g, "''")}'`);
+    if (changed === "true") cteFilters.push(`s.changed = true`);
+    if (changed === "false") cteFilters.push(`s.changed = false`);
+    const cteExtraWhere =
+      cteFilters.length > 0 ? `AND ${cteFilters.join(" AND ")}` : "";
+    console.log("cteExtraWhere:", cteExtraWhere);
 
     const kaman = getKamanClient(token);
-
-    console.log("Kaman client initialized");
-
-    let data: any[] = [];
+    const data: SponsorOutput[] = [];
     let total = 0;
+
+    // Canonical-sponsor filter: exclude any sponsor that is someone else's alias
+    const isCanonical = `NOT EXISTS (
+      SELECT 1 FROM "main"."sponsor_mappings" sm
+      WHERE sm.received_sponsor_id = s.id
+    )`;
 
     try {
       if (effectiveRole === "admin") {
         /**
          * ============================================================
-         * STEP 5A: ADMIN
+         * STEP 5A: ADMIN — two plain queries, grouped in JS
+         *
+         * Query A: paginated canonical sponsors (one row per sponsor)
+         * Query B: flat (canonical_id, event) rows via UNION ALL —
+         *   first half = canonical's own event,
+         *   second half = events of every alias mapped to that canonical.
+         * JS groups Query B rows by canonical_id and attaches them.
          * ============================================================
          */
-
         console.log("\nSTEP 5A: ADMIN FLOW");
 
-        const aliasedAdminFilters = plainFilters.map((filter) =>
-          filter.replace(/\b(tier|changed|name|event_id|id)\b/g, "s.$1"),
-        );
-
-        const adminWhere =
-          aliasedAdminFilters.length > 0
-            ? `WHERE ${aliasedAdminFilters.join(" AND ")}`
-            : "";
-
-        console.log("Admin where clause:", adminWhere);
-
-        const adminDataSQL = `
-  SELECT DISTINCT ON (
-    s.event_id,
-    COALESCE(s.mapped_sponsor_name, s.name)
-  )
-    s.id,
-    s.event_id,
-    s.name AS name,
-    s.name AS original_name,
-    s.logo_url,
-    s.tier,
-    s.website_url,
-    s.changed,
-    s."linkdinUrl",
-    s."contactEmail",
-    s.description,
-    s.auto_refresh,
-    s.mapped_sponsor_name,
-    s.created_at,
-    s.updated_at,
-    e.name AS event_name,
-    e.location AS event_location,
-    e.start_date AS event_start_date,
-    e.end_date AS event_end_date,
-    e.sponsors_portal_link AS event_sponsors_portal_link,
-    e.isFree AS event_isFree,
-    e.status AS event_status
-  FROM "main"."sponsors" s
-  LEFT JOIN "main"."events" e
-  ON CAST(s.event_id AS VARCHAR) = CAST(e.id AS VARCHAR)
-  ${adminWhere}
-  ORDER BY
-    s.event_id,
-    COALESCE(s.mapped_sponsor_name, s.name),
-    (s.mapped_sponsor_name IS NOT NULL) DESC,
-    s.created_at DESC
-  LIMIT ${limit}
-  OFFSET ${offset}
-`;
-
-
-
-
-        const adminCountSQL = `
-          SELECT COUNT(*) AS total
+        const sponsorSQL = `
+          SELECT
+            s.id,
+            s.event_id,
+            s.name,
+            s.logo_url,
+            s.website_url,
+            s."contactEmail",
+            s.description,
+            s.created_at,
+            s.updated_at,
+            COALESCE(t.tier_name, s.tier) AS mapped_tier_name,
+            COALESCE((
+              SELECT COUNT(*) FROM "main"."sponsor_mappings" sm
+              WHERE sm.mapped_sponsor_id = s.id
+            ), 0) AS merged_count
           FROM "main"."sponsors" s
-          ${adminWhere}
+          LEFT JOIN "main"."mapping_tier_name" mtn ON s.tier = mtn.found_name
+          LEFT JOIN "main"."tiers" t ON t.id = mtn.tier_id
+          WHERE ${isCanonical}
+          ${cteExtraWhere}
+          ORDER BY s.created_at DESC, s.id DESC
+          LIMIT ${limit} OFFSET ${offset}
         `;
 
-        const [result, countResult] = await Promise.all([
-          kaman.kdl.executeSQL(adminDataSQL, KDL_LAKEHOUSE),
-          kaman.kdl.executeSQL(adminCountSQL, KDL_LAKEHOUSE),
+        const countSQL = `
+          SELECT COUNT(*) AS total
+          FROM "main"."sponsors" s
+          WHERE ${isCanonical}
+          ${cteExtraWhere}
+        `;
+
+        console.log("Admin sponsor SQL:", sponsorSQL);
+
+        const [sponsorResult, countResult] = await Promise.all([
+          kaman.kdl.executeSQL(sponsorSQL, KDL_LAKEHOUSE),
+          kaman.kdl.executeSQL(countSQL, KDL_LAKEHOUSE),
         ]);
 
-        console.log("Admin sponsors result:", result);
+        const sponsorRows = (sponsorResult.data || []) as unknown as RawSponsorRow[];
+        total = Number(
+          ((countResult.data?.[0] ?? {}) as unknown as Record<string, unknown>).total ?? 0,
+        );
+        console.log("Admin sponsor rows:", sponsorRows.length, "total:", total);
 
-        console.log("Admin count result:", countResult);
+        if (sponsorRows.length > 0) {
+          const idList = sponsorRows.map((r) => r.id).join(",");
 
-        data = result.data || [];
+          // Canonical's own event + events of all its aliases
+          const eventsSQL = `
+            SELECT s.id AS canonical_id,
+                   e.id AS event_id,
+                   e.name AS event_name, e.location AS event_location,
+                   e.start_date AS event_start_date, e.end_date AS event_end_date,
+                   e.sponsors_portal_link AS event_sponsors_portal_link,
+                   e.status AS event_status,
+                   NULL AS via_alias_name
+            FROM "main"."sponsors" s
+            LEFT JOIN "main"."events" e
+              ON CAST(s.event_id AS VARCHAR) = CAST(e.id AS VARCHAR)
+            WHERE s.id IN (${idList})
 
-        total = Number((countResult.data?.[0] as any)?.total || 0);
+            UNION ALL
 
-        console.log("Admin total:", total);
-      } else {
+            SELECT sm.mapped_sponsor_id AS canonical_id,
+                   e.id AS event_id,
+                   e.name AS event_name, e.location AS event_location,
+                   e.start_date AS event_start_date, e.end_date AS event_end_date,
+                   e.sponsors_portal_link AS event_sponsors_portal_link,
+                   e.status AS event_status,
+                   ms.name AS via_alias_name
+            FROM "main"."sponsor_mappings" sm
+            INNER JOIN "main"."sponsors" ms ON ms.id = sm.received_sponsor_id
+            LEFT JOIN "main"."events" e
+              ON CAST(ms.event_id AS VARCHAR) = CAST(e.id AS VARCHAR)
+            WHERE sm.mapped_sponsor_id IN (${idList})
+          `;
+
+          console.log("Admin events SQL:", eventsSQL);
+          const eventsResult = await kaman.kdl.executeSQL(eventsSQL, KDL_LAKEHOUSE);
+          const eventRows = (eventsResult.data || []) as unknown as RawSponsorRow[];
+
+          // Group events by canonical_id
+          const eventsByCanonical = new Map<number, EventInfo[]>();
+          for (const row of eventRows) {
+            const cid = row.canonical_id as number;
+            if (!eventsByCanonical.has(cid)) eventsByCanonical.set(cid, []);
+            eventsByCanonical.get(cid)!.push({
+              event_id: (row.event_id as string | number) ?? null,
+              event_name: (row.event_name as string) ?? null,
+              event_location: (row.event_location as string) ?? null,
+              event_start_date: (row.event_start_date as string) ?? null,
+              event_end_date: (row.event_end_date as string) ?? null,
+              event_sponsors_portal_link: (row.event_sponsors_portal_link as string) ?? null,
+              event_status: (row.event_status as string) ?? null,
+              via_alias_name: (row.via_alias_name as string) ?? null,
+            });
+          }
+
+          for (const row of sponsorRows) {
+            data.push({
+              id: row.id as number,
+              event_id: row.event_id as number,
+              name: (row.name as string) ?? "",
+              logo_url: (row.logo_url as string) ?? null,
+              website_url: (row.website_url as string) ?? null,
+              contactEmail: (row.contactEmail as string) ?? null,
+              description: (row.description as string) ?? null,
+              mapped_tier_name: (row.mapped_tier_name as string) ?? null,
+              merged_count: Number(row.merged_count ?? 0),
+              created_at: (row.created_at as string) ?? null,
+              updated_at: (row.updated_at as string) ?? null,
+              events: eventsByCanonical.get(row.id as number) ?? [],
+            });
+          }
+        }
+      } else
+        {
+          console.log("==================else Block======================");
+          console.log("=========================>",user)
+          
         /**
          * ============================================================
-         * STEP 5B: SUBSCRIBER
+         * STEP 5B: SUBSCRIBER — flow:
+         *   1. user_events  →  filter rows for this user
+         *   2. events       →  join event details by events.id
+         *   3. sponsors     →  pull every sponsor on those events
+         *   4. sponsor_mappings → if a sponsor is a received alias,
+         *                         resolve it to its canonical mapped_sponsor_id
+         *   5. mapping_tier_name + tiers → resolve mapped tier name
          * ============================================================
          */
-
         console.log("\nSTEP 5B: SUBSCRIBER FLOW");
 
-        if (!userId) {
+        if (!user?.id) {
           console.log("Missing userId");
-
           return NextResponse.json(
             { error: "Cannot determine user identity" },
             { status: 401 },
           );
         }
 
-        const extraWhere =
-          aliasedFilters.length > 0
-            ? `AND ${aliasedFilters.join(" AND ")}`
-            : "";
-
-        console.log("extraWhere:", extraWhere);
-
-      const dataSQL = `
-  SELECT DISTINCT ON (
-    s.event_id,
-    COALESCE(s.mapped_sponsor_name, s.name)
-  )
-    s.id,
-    s.event_id,
-    s.name AS name,
-    s.name AS original_name,
-    s.logo_url,
-    s.tier,
-    s.website_url,
-    s.changed,
-    s."linkdinUrl",
-    s."contactEmail",
-    s.description,
-    s.mapped_sponsor_name,
-    s.created_at,
-    s.updated_at
-
-  FROM "main"."sponsors" s
-
-  INNER JOIN "main"."user_events" ue
-    ON CAST(s.event_id AS VARCHAR) = CAST(ue.event_id AS VARCHAR)
-
-  LEFT JOIN "main"."events" e
-    ON CAST(s.event_id AS VARCHAR) = CAST(e.id AS VARCHAR)
-
-  WHERE ue.user_id = ${userId}
-  ${extraWhere}
-
-  ORDER BY
-    s.event_id,
-    COALESCE(s.mapped_sponsor_name, s.name),
-    (s.mapped_sponsor_name IS NOT NULL) DESC,
-    s.created_at DESC
-
-  LIMIT ${limit}
-  OFFSET ${offset}
-`;
-        console.log("Subscriber data SQL:", dataSQL);
-
-        const countSQL = `
-          SELECT COUNT(DISTINCT s.id) AS total
-          FROM "main"."sponsors" s
-          INNER JOIN "main"."user_events" ue
-            ON CAST(s.event_id AS VARCHAR) = CAST(ue.event_id AS VARCHAR)
-          WHERE ue.user_id = ${userId}
-          ${extraWhere}
+        // CTE that produces (canonical_id) for every sponsor reachable
+        // from this user's user_events rows. A sponsor that is a
+        // received alias is resolved to its mapped_sponsor_id.
+        const subscriberCanonicalCTE = `
+          WITH user_subscribed_events AS (
+            SELECT ue.event_id
+            FROM "main"."user_events" ue
+            WHERE ue.user_id = ${user.id}
+          ),
+          relevant_sponsors AS (
+            SELECT DISTINCT
+              COALESCE(sm.mapped_sponsor_id, s.id) AS canonical_id
+            FROM user_subscribed_events use2
+            INNER JOIN "main"."sponsors" s
+              ON CAST(s.event_id AS VARCHAR) = CAST(use2.event_id AS VARCHAR)
+            LEFT JOIN "main"."sponsor_mappings" sm
+              ON sm.received_sponsor_id = s.id
+          )
+        `;
+      console.log("=======================subscriberCanonicalCTE====================");
+      console.log(subscriberCanonicalCTE);
+      console.log("=======================subscriberCanonicalCTE====================");
+      
+        const sponsorSQL = `
+          ${subscriberCanonicalCTE}
+          SELECT
+            s.id,
+            s.event_id,
+            s.name,
+            s.logo_url,
+            s.website_url,
+            s."contactEmail",
+            s.description,
+            s.created_at,
+            s.updated_at,
+            COALESCE(t.tier_name, s.tier) AS mapped_tier_name,
+            COALESCE((
+              SELECT COUNT(*) FROM "main"."sponsor_mappings" sm
+              WHERE sm.mapped_sponsor_id = s.id
+            ), 0) AS merged_count
+          FROM relevant_sponsors rs
+          INNER JOIN "main"."sponsors" s ON s.id = rs.canonical_id
+          LEFT JOIN "main"."mapping_tier_name" mtn ON s.tier = mtn.found_name
+          LEFT JOIN "main"."tiers" t ON t.id = mtn.tier_id
+          WHERE 1=1
+          ${cteExtraWhere}
+          ORDER BY s.created_at DESC, s.id DESC
+          LIMIT ${limit} OFFSET ${offset}
         `;
 
-        console.log("Subscriber count SQL:", countSQL);
+        const countSQL = `
+          ${subscriberCanonicalCTE}
+          SELECT COUNT(*) AS total
+          FROM relevant_sponsors rs
+          INNER JOIN "main"."sponsors" s ON s.id = rs.canonical_id
+          WHERE 1=1
+          ${cteExtraWhere}
+        `;
 
-        const [result, countResult] = await Promise.all([
-          kaman.kdl.executeSQL(dataSQL, KDL_LAKEHOUSE),
-
-          kaman.kdl.executeSQL(countSQL, KDL_LAKEHOUSE),
-        ]);
-
-        console.log("Subscriber sponsors result:", result);
-
-        console.log("Subscriber count result:", countResult);
-
-        data = result?.data || [];
-        console.log("data.length =================>",data.length);
         
 
-        total = Number((countResult?.data?.[0] as any)?.total || 0);
+        const [sponsorResult, countResult] = await Promise.all([
+          kaman.kdl.executeSQL(sponsorSQL, KDL_LAKEHOUSE),
+          kaman.kdl.executeSQL(countSQL, KDL_LAKEHOUSE),
+        ]);
+       console.log("======================sponsorResult=====================")
+       console.log(sponsorResult)
+       console.log("======================sponsorResult=====================")
 
-        console.log("Subscriber total:", total);
+        const sponsorRows = (sponsorResult?.data || []) as unknown as RawSponsorRow[];
+        total = Number(
+          ((countResult?.data?.[0] ?? {}) as unknown as Record<string, unknown>).total ?? 0,
+        );
+        console.log("Subscriber sponsor rows:", sponsorRows.length, "total:", total);
+
+        if (sponsorRows.length > 0) {
+          const idList = sponsorRows.map((r) => r.id).join(",");
+
+          // Events for each canonical sponsor — start from user_events,
+          // join events for details, then attach to canonical via the
+          // sponsor's own event OR via any alias mapped to that canonical.
+          const eventsSQL = `
+            SELECT s.id AS canonical_id,
+                   e.id AS event_id,
+                   ue.id AS event_user_id,
+                   ue.user_id AS user_id,
+                   e.name AS event_name, e.location AS event_location,
+                   e.start_date AS event_start_date, e.end_date AS event_end_date,
+                   e.sponsors_portal_link AS event_sponsors_portal_link,
+                   e.status AS event_status,
+                   NULL AS via_alias_name
+            FROM "main"."user_events" ue
+            LEFT JOIN "main"."events" e
+              ON CAST(e.id AS VARCHAR) = CAST(ue.event_id AS VARCHAR)
+            INNER JOIN "main"."sponsors" s
+              ON CAST(s.event_id AS VARCHAR) = CAST(ue.event_id AS VARCHAR)
+            WHERE ue.user_id = ${user.id}
+              AND s.id IN (${idList})
+
+            UNION ALL
+
+            SELECT sm.mapped_sponsor_id AS canonical_id,
+                   e.id AS event_id,
+                   ue.id AS event_user_id,
+                   ue.user_id AS user_id,
+                   e.name AS event_name, e.location AS event_location,
+                   e.start_date AS event_start_date, e.end_date AS event_end_date,
+                   e.sponsors_portal_link AS event_sponsors_portal_link,
+                   e.status AS event_status,
+                   alias_s.name AS via_alias_name
+            FROM "main"."user_events" ue
+            LEFT JOIN "main"."events" e
+              ON CAST(e.id AS VARCHAR) = CAST(ue.event_id AS VARCHAR)
+            INNER JOIN "main"."sponsors" alias_s
+              ON CAST(alias_s.event_id AS VARCHAR) = CAST(ue.event_id AS VARCHAR)
+            INNER JOIN "main"."sponsor_mappings" sm
+              ON sm.received_sponsor_id = alias_s.id
+            WHERE ue.user_id = ${user.id}
+              AND sm.mapped_sponsor_id IN (${idList})
+          `;
+
+          console.log("Subscriber events SQL:", eventsSQL);
+          const eventsResult = await kaman.kdl.executeSQL(eventsSQL, KDL_LAKEHOUSE);
+          const eventRows = (eventsResult?.data || []) as unknown as RawSponsorRow[];
+
+          const eventsByCanonical = new Map<number, EventInfo[]>();
+          const seenByCanonical = new Map<number, Set<string>>();
+          for (const row of eventRows) {
+            const cid = row.canonical_id as number;
+            const eventUserId = (row.event_user_id as number) ?? null;
+            const eventId = (row.event_id as string | number) ?? null;
+            const dedupeKey =
+              eventUserId != null
+                ? `ue:${eventUserId}`
+                : `ev:${eventId}`;
+
+            if (!seenByCanonical.has(cid)) seenByCanonical.set(cid, new Set());
+            const seen = seenByCanonical.get(cid)!;
+            if (seen.has(dedupeKey)) continue;
+            seen.add(dedupeKey);
+
+            if (!eventsByCanonical.has(cid)) eventsByCanonical.set(cid, []);
+            eventsByCanonical.get(cid)!.push({
+              event_id: eventId,
+              event_name: (row.event_name as string) ?? null,
+              event_location: (row.event_location as string) ?? null,
+              event_start_date: (row.event_start_date as string) ?? null,
+              event_end_date: (row.event_end_date as string) ?? null,
+              event_sponsors_portal_link: (row.event_sponsors_portal_link as string) ?? null,
+              event_status: (row.event_status as string) ?? null,
+              // event_user_id: eventUserId,
+              user_id: (row.user_id as number) ?? null,
+              via_alias_name: (row.via_alias_name as string) ?? null,
+            });
+          }
+
+          for (const row of sponsorRows) {
+            data.push({
+              id: row.id as number,
+              event_id: row.event_id as number,
+              name: (row.name as string) ?? "",
+              logo_url: (row.logo_url as string) ?? null,
+              website_url: (row.website_url as string) ?? null,
+              contactEmail: (row.contactEmail as string) ?? null,
+              description: (row.description as string) ?? null,
+              mapped_tier_name: (row.mapped_tier_name as string) ?? null,
+              merged_count: Number(row.merged_count ?? 0),
+              created_at: (row.created_at as string) ?? null,
+              updated_at: (row.updated_at as string) ?? null,
+              events: eventsByCanonical.get(row.id as number) ?? [],
+            });
+          }
+        }
       }
-    } catch (queryError: any) {
-      console.error("Sponsors query failed:", queryError?.message);
-
+    } catch (queryError: unknown) {
+      const err = queryError as { message?: string };
+      console.error("Sponsors query failed:", err?.message);
       console.error("Full query error:", queryError);
     }
 
-    /**
-     * ============================================================
-     * STEP 6: RESPONSE
-     * ============================================================
-     */
-
-    console.log("\nSTEP 6: Sending response");
-
-    console.log("Final data length:", data.length);
-
-    console.log("Final total:", total);
-
-    console.log("Response meta:", {
-      effectiveRole,
-      userId,
-    });
+    console.log("\nSTEP 6: Final data length:", data.length);
 
     return NextResponse.json({
       data,
-      pagination: {
-        page,
-        limit,
-        total,
-      },
-      meta: {
-        effectiveRole,
-        userId,
-      },
+      pagination: { page, limit, total },
+      meta: { effectiveRole, userId: user?.id },
     });
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Error retrieving sponsors:", error);
-
-    if (error.status === 401) {
-      console.log("Returning 401");
-
+    const err = error as { status?: number };
+    if (err.status === 401) {
       return NextResponse.json(
         { error: "Authentication required" },
         { status: 401 },
       );
     }
-
-    console.log("Returning 500");
-
     return NextResponse.json(
       { error: "Failed to retrieve sponsors" },
       { status: 500 },

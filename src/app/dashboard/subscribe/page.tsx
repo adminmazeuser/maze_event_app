@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -14,7 +14,6 @@ import {
 } from "@/components/ui/alert-dialog";
 import { fetchWithAuth } from "@/lib/utils";
 import { CalendarCheck2, Loader2, Search, X, AlertCircle } from "lucide-react";
-import { fetchEventsApiforSubscribe } from "@/lib/api";
 import { getUserFromCookie } from "@/lib/getUserFromCookie";
 import { ViewToggle } from "@/components/events/ViewToggle";
 import { EventsTable } from "@/components/events/EventsTable";
@@ -50,23 +49,34 @@ export default function SubscribePage() {
   const [toDate, setToDate] = useState<Date | null>(null);
   const [showFromCalendar, setShowFromCalendar] = useState(false);
   const [showToCalendar, setShowToCalendar] = useState(false);
+  const[totalPages,setTotalPages] = useState(0);
 
   // View & pagination
   const [view, setView] = useState<ViewMode>("list");
   const [page, setPage] = useState(1);
+  const [total,setTotal] = useState(0);
 
-  useEffect(() => {
-    loadEvents();
-  }, []);
-
-  const loadEvents = async () => {
+  const loadEvents = useCallback(
+    async (pageNo: number) => {
     setLoading(true);
     try {
-      const res = await fetchEventsApiforSubscribe({ page: 1, limit: 100 });
-      const allEvents: SubscribeEvent[] = res.data;
+      const query = new URLSearchParams();
+      query.set("page", String(pageNo));
+      query.set("limit", String(ITEMS_PER_PAGE));
+
+      if (search.trim()) query.set("location", search.trim());
+      if (status) query.set("status", status);
+      if (fromDate) query.set("start_date", fromDate.toISOString().slice(0, 10));
+      if (toDate) query.set("end_date", toDate.toISOString().slice(0, 10));
+
+      const res = await fetchWithAuth(`/api/subscribe-event?${query.toString()}`);
+      const data = await res.json();
+      console.log("data================>",data)
+      const allEvents: SubscribeEvent[] = data?.data || [];
       const currentUser = getUserFromCookie();
       const currentUserId = currentUser?.id;
-
+      setTotal(data.pagination.total)
+      setTotalPages(data.pagination.totalPages)
       const enriched = allEvents.map((e) => ({
         ...e,
         isSubscribe:
@@ -85,7 +95,14 @@ export default function SubscribePage() {
     } finally {
       setLoading(false);
     }
-  };
+    },
+    [fromDate, search, status, toDate],
+  );
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadEvents(page);
+  }, [loadEvents, page]);
 
   const handleCheck = (id: string | number) => {
     const isCurrentlySelected = selected.has(id);
@@ -117,53 +134,38 @@ export default function SubscribePage() {
     ? events.find((e) => e.id === pendingEventId)
     : null;
 
-  const filteredEvents = useMemo(() => {
-    return events.filter((event) => {
-      if (
-        search &&
-        !event.name.toLowerCase().includes(search.toLowerCase()) &&
-        !event.location?.toLowerCase().includes(search.toLowerCase())
-      ) {
-        return false;
-      }
-      if (status && event.status !== status) return false;
-      if (fromDate && new Date(event.start_date || "") < fromDate) return false;
-      if (toDate && new Date(event.start_date || "") > toDate) return false;
-      return true;
-    });
-  }, [events, search, status, fromDate, toDate]);
+  const filteredEvents = useMemo(() => events, [events]);
 
   // Reset to page 1 when filters change
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setPage(1);
   }, [search, status, fromDate, toDate, view]);
 
-  const totalPages = Math.ceil(filteredEvents.length / ITEMS_PER_PAGE);
-  const paginatedEvents = filteredEvents.slice(
-    (page - 1) * ITEMS_PER_PAGE,
-    page * ITEMS_PER_PAGE,
-  );
+
+  const paginatedEvents = filteredEvents;
 
   const handleAddToMyEvents = async () => {
-    const newlySelected = [...selected].filter((id) => {
-      const event = events.find((e) => e.id === id);
-      return event && !event.isSubscribe;
-    });
+    const toAdd = events
+      .filter((e) => selected.has(e.id) && !e.isSubscribe)
+      .map((e) => e.id);
 
-    if (newlySelected.length === 0) return;
+    const toRemove = events
+      .filter((e) => !selected.has(e.id) && e.isSubscribe)
+      .map((e) => e.id);
+
+    if (toAdd.length === 0 && toRemove.length === 0) return;
 
     setSubmitting(true);
     try {
-      for (const id of newlySelected) {
-        await fetchWithAuth("/api/subscribe-event", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ event_id: id }),
-        });
-      }
-      await loadEvents();
+      await fetchWithAuth("/api/subscribe-event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ add: toAdd, remove: toRemove }),
+      });
+      await loadEvents(page);
     } catch (err) {
-      console.error("Failed to subscribe", err);
+      console.error("Failed to update subscriptions", err);
     } finally {
       setSubmitting(false);
     }
@@ -178,10 +180,16 @@ export default function SubscribePage() {
 
   const hasActiveFilters = search || status || fromDate || toDate;
 
-  const newlySelectedCount = [...selected].filter((id) => {
-    const event = events.find((e) => e.id === id);
-    return event && !event.isSubscribe;
-  }).length;
+  const newlySelectedCount = events.filter(
+    (e) => selected.has(e.id) && !e.isSubscribe,
+  ).length;
+
+  const newlyUnselectedCount = events.filter(
+    (e) => !selected.has(e.id) && e.isSubscribe,
+  ).length;
+
+  const hasPendingChanges =
+    newlySelectedCount > 0 || newlyUnselectedCount > 0;
 
   return (
     <div className="flex h-[calc(100vh-80px)] flex-col overflow-hidden">
@@ -358,35 +366,50 @@ export default function SubscribePage() {
               </div>
             </div>
           )}
-
-         
         </div>
+
+        {/* Fixed pagination footer */}
         {!loading && filteredEvents.length > 0 && (
-            <div className="flex-none border-t bg-muted/20 px-0 py-3">
-              <EventPagination
-                page={page}
-                totalPages={totalPages}
-                totalItems={filteredEvents.length}
-                itemsPerPage={ITEMS_PER_PAGE}
-                onPageChange={setPage}
-              />
-              <div>
-              </div>
-            </div>
-          )}
+          <div className="flex-none border-t bg-muted/20 px-6 py-3">
+            <EventPagination
+              page={page}
+              totalPages={totalPages}
+              totalItems={total}
+              itemsPerPage={ITEMS_PER_PAGE}
+              onPageChange={setPage}
+            />
+          </div>
+        )}
+
+        {/* Fixed action footer */}
         {!loading && (
-          <div className="flex-none flex items-center justify-between rounded-lg border bg-muted/30 px-5 py-3.5">
-            <div className="text-sm text-muted-foreground">
-              <span className="font-semibold text-foreground">
-                {selected.size}
-              </span>{" "}
-              event
-              {selected.size !== 1 ? "s" : ""} tracked
-              {newlySelectedCount > 0 && (
-                <span className="ml-2 text-blue-600">
-                  (+{newlySelectedCount} new)
-                </span>
-              )}
+          <div className="flex-none border-t px-6 py-4 bg-muted/20">
+            <div className="flex items-center justify-between gap-4 flex-wrap">
+              <div className="text-sm text-muted-foreground">
+                <span className="font-semibold text-foreground">
+                  {selected.size}
+                </span>{" "}
+                event
+                {selected.size !== 1 ? "s" : ""} tracked
+                {newlySelectedCount > 0 && (
+                  <span className="ml-2 text-blue-600">
+                    (+{newlySelectedCount} new)
+                  </span>
+                )}
+                {newlyUnselectedCount > 0 && (
+                  <span className="ml-2 text-red-600">
+                    (-{newlyUnselectedCount} removed)
+                  </span>
+                )}
+              </div>
+              <Button
+                onClick={handleAddToMyEvents}
+                disabled={!hasPendingChanges || submitting}
+                className="px-6"
+              >
+                {submitting && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                {submitting ? "Saving…" : "Save Changes"}
+              </Button>
             </div>
           </div>
         )}
@@ -409,33 +432,24 @@ export default function SubscribePage() {
               </AlertDialogTitle>
               <AlertDialogDescription className="mt-3 text-sm">
                 {isAdding ? (
-                  <>
-                    <p className="font-medium text-foreground mb-2">
-                      Are you sure you want to track{" "}
-                      <span className="font-semibold">
-                        {pendingEvent?.name}
-                      </span>
-                      ?
-                    </p>
-                    {/* <div className="rounded-md bg-amber-50 border border-amber-200 p-3 text-amber-800">
-                      <p className="text-xs font-medium">
-                        ⚠️ This action cannot be undone. Once selected, the
-                        event cannot be removed from your tracking list.
-                      </p>
-                    </div> */}
-                  </>
+                  <span className="font-medium text-foreground mb-2 break-words whitespace-normal block">
+                    Are you sure you want to track{" "}
+                    <span className="font-semibold break-words">
+                      {pendingEvent?.name}?
+                    </span>
+                  </span>
                 ) : (
                   <>
-                    <p className="font-medium text-foreground mb-2">
+                    <span className="font-medium text-foreground mb-2 block">
                       Are you sure you want to untrack{" "}
                       <span className="font-semibold">
                         {pendingEvent?.name}
                       </span>
                       ?
-                    </p>
-                    <p className="text-xs text-muted-foreground">
+                    </span>
+                    <span className="text-xs text-muted-foreground block">
                       You can re-add this event to your tracking list anytime.
-                    </p>
+                    </span>
                   </>
                 )}
               </AlertDialogDescription>
