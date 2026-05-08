@@ -47,8 +47,12 @@ export default function SubscriberDashboard() {
         const body = await res.json();
         const logs = body.data || [];
 
-        const trackedIds: string[] = (stats?.trackedEventIds || []).map((id: any) => String(id));
-        const eventsMap = new Map((stats.events || []).map((e: any) => [String(e.id), e]));
+        const trackedIds: string[] = (stats?.trackedEventIds || []).map(
+          (id: any) => String(id),
+        );
+        const eventsMap = new Map<string, { name?: string }>(
+          (stats.events || []).map((e: any) => [String(e.id), e]),
+        );
 
         const seen = new Set<string>();
         const items: any[] = [];
@@ -91,7 +95,13 @@ export default function SubscriberDashboard() {
         console.log("SubscriberDashboard: sponsors ->", sponsors);
         // derive unique event ids/names from sponsor rows
         const sponsorEventIds = new Set(sponsors.map((s: any) => String(s.event_id)).filter(Boolean));
-        const sponsorNames = Array.from(new Set(sponsors.map((s: any) => s.event_name).filter(Boolean)));
+        const sponsorNames: string[] = Array.from(
+          new Set(
+            sponsors
+              .map((s: any) => String(s?.event_name || "").trim())
+              .filter(Boolean),
+          ),
+        );
         console.log("SubscriberDashboard: sponsor event ids ->", Array.from(sponsorEventIds));
 
         // If server-side stats include trackedEventIds, use them to include events with zero sponsors
@@ -104,9 +114,17 @@ export default function SubscriberDashboard() {
 
         // tracked event names: prefer names from stats.events mapped by tracked ids, fallback to sponsor-derived names
         let trackedNames: string[] = [];
-        if (Array.isArray(trackedIdsFromStats) && trackedIdsFromStats.length > 0 && Array.isArray(stats?.events)) {
-          const eventsMap = new Map((stats.events || []).map((e: any) => [String(e.id), e.name]));
-          trackedNames = trackedIdsFromStats.map((id) => eventsMap.get(id) || `Event ${id}`);
+        if (
+          Array.isArray(trackedIdsFromStats) &&
+          trackedIdsFromStats.length > 0 &&
+          Array.isArray(stats?.events)
+        ) {
+          const eventsMap = new Map<string, string>(
+            (stats.events || []).map((e: any) => [String(e.id), String(e?.name || "")]),
+          );
+          trackedNames = trackedIdsFromStats.map(
+            (id) => eventsMap.get(id) || `Event ${id}`,
+          );
         } else {
           trackedNames = sponsorNames;
         }
