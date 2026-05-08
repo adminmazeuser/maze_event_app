@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useToast, toast as globalToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -25,7 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Trash2, Plus, Save, ChevronLeft, ChevronRight } from "lucide-react";
+import { Trash2, Plus, Save, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -73,6 +74,8 @@ export default function SettingsPage() {
 
   // Mapping table pagination
   const [mappingPage, setMappingPage] = useState(1);
+
+  // ensure Toaster is mounted via Providers; use exported globalToast to trigger toasts
 
   // ── Load data ──────────────────────────────────────────────────────────────
 
@@ -167,12 +170,17 @@ export default function SettingsPage() {
   const handleDeleteTier = async (id: number) => {
     const tier = tiers.find((t) => t.id === id);
     if (!tier) return;
-    if (!confirm(`Delete tier "${tier.tier_name}"? This will also remove its name mappings.`)) return;
+    // Removed browser confirm() to avoid blocking alert dialogs; proceed with delete and show toast.
     try {
       await apiFetch(`/api/tiers/${id}`, { method: "DELETE" });
       await loadData();
+      globalToast({ title: "Tier deleted", description: `Deleted \"${tier.tier_name}\"` });
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Delete failed");
+      globalToast({
+        title: "Delete failed",
+        description: err instanceof Error ? err.message : "Delete failed",
+        variant: "destructive",
+      });
     }
   };
 
@@ -198,7 +206,7 @@ export default function SettingsPage() {
   const handleSaveChanges = async () => {
     const dirty = mappings.filter((m) => m.isDirty);
     if (dirty.length === 0) {
-      alert("No changes to save.");
+      globalToast({ title: "No changes to save" });
       return;
     }
 
@@ -226,9 +234,13 @@ export default function SettingsPage() {
         }
       }
       await loadData();
-      alert("Changes saved successfully!");
+      globalToast({ title: "Changes saved", description: "Changes saved successfully!" });
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Save failed");
+      globalToast({
+        title: "Save failed",
+        description: err instanceof Error ? err.message : "Save failed",
+        variant: "destructive",
+      });
     } finally {
       setSaving(false);
     }
@@ -244,16 +256,8 @@ export default function SettingsPage() {
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-full text-muted-foreground">
-        Loading settings…
-      </div>
-    );
-  }
-
   return (
-    <div className="h-full flex flex-col overflow-hidden p-6 gap-6">
+    <div className="h-full flex flex-col overflow-hidden p-6 gap-6 relative">
       {/* Header */}
       <div className="flex items-center justify-between flex-shrink-0">
         <div className="space-y-2">
@@ -262,7 +266,7 @@ export default function SettingsPage() {
             Manage sponsor tiers and their monetary values shown to subscribers.
           </p>
         </div>
-        <Button onClick={handleSaveChanges} className="gap-2" size="lg" disabled={saving}>
+        <Button onClick={handleSaveChanges} className="gap-2" size="lg" disabled={saving || loading}>
           <Save className="h-5 w-5" />
           {saving ? "Saving…" : "Save Changes"}
         </Button>
@@ -279,7 +283,7 @@ export default function SettingsPage() {
               Define the canonical tier names and their monetary value (USD) shown to subscribers.
             </p>
           </div>
-          <Button onClick={handleOpenDialog} className="gap-2">
+          <Button onClick={handleOpenDialog} className="gap-2" disabled={loading}>
             <Plus className="h-4 w-4" />
             Add Tier
           </Button>
@@ -326,6 +330,16 @@ export default function SettingsPage() {
           </Table>
         </div>
       </div>
+
+      {/* Loading overlay so page doesn't go white when reloading data */}
+      {loading && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80">
+          <div className="rounded-md bg-card/90 px-6 py-4 shadow flex items-center gap-3">
+            <Loader2 className="h-6 w-6 animate-spin text-black" />
+            <div className="text-base font-medium text-black">Loading…</div>
+          </div>
+        </div>
+      )}
 
       {/* Tier Name Mapping Section — fills remaining height, scrolls internally */}
       <div className="flex flex-col flex-1 min-h-0 gap-4">
