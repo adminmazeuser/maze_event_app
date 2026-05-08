@@ -140,6 +140,7 @@ export async function GET(request: NextRequest) {
 
     try {
       if (effectiveRole === "admin") {
+        console.log("===========================sponser admin=========================")
         /**
          * ============================================================
          * STEP 5A: ADMIN — two plain queries, grouped in JS
@@ -212,7 +213,7 @@ export async function GET(request: NextRequest) {
                    NULL AS via_alias_name
             FROM "main"."sponsors" s
             LEFT JOIN "main"."events" e
-              ON CAST(s.event_id AS VARCHAR) = CAST(e.id AS VARCHAR)
+              ON s.event_id = e.id
             WHERE s.id IN (${idList})
 
             UNION ALL
@@ -227,7 +228,7 @@ export async function GET(request: NextRequest) {
             FROM "main"."sponsor_mappings" sm
             INNER JOIN "main"."sponsors" ms ON ms.id = sm.received_sponsor_id
             LEFT JOIN "main"."events" e
-              ON CAST(ms.event_id AS VARCHAR) = CAST(e.id AS VARCHAR)
+              ON ms.event_id = e.id
             WHERE sm.mapped_sponsor_id IN (${idList})
           `;
 
@@ -309,7 +310,7 @@ export async function GET(request: NextRequest) {
               COALESCE(sm.mapped_sponsor_id, s.id) AS canonical_id
             FROM user_subscribed_events use2
             INNER JOIN "main"."sponsors" s
-              ON CAST(s.event_id AS VARCHAR) = CAST(use2.event_id AS VARCHAR)
+              ON s.event_id = use2.event_id
             LEFT JOIN "main"."sponsor_mappings" sm
               ON sm.received_sponsor_id = s.id
           )
@@ -388,9 +389,9 @@ export async function GET(request: NextRequest) {
                    NULL AS via_alias_name
             FROM "main"."user_events" ue
             LEFT JOIN "main"."events" e
-              ON CAST(e.id AS VARCHAR) = CAST(ue.event_id AS VARCHAR)
+              ON e.id = ue.event_id
             INNER JOIN "main"."sponsors" s
-              ON CAST(s.event_id AS VARCHAR) = CAST(ue.event_id AS VARCHAR)
+              ON s.event_id = ue.event_id
             WHERE ue.user_id = ${user.id}
               AND s.id IN (${idList})
 
@@ -407,9 +408,9 @@ export async function GET(request: NextRequest) {
                    alias_s.name AS via_alias_name
             FROM "main"."user_events" ue
             LEFT JOIN "main"."events" e
-              ON CAST(e.id AS VARCHAR) = CAST(ue.event_id AS VARCHAR)
+              ON e.id = ue.event_id
             INNER JOIN "main"."sponsors" alias_s
-              ON CAST(alias_s.event_id AS VARCHAR) = CAST(ue.event_id AS VARCHAR)
+              ON alias_s.event_id = ue.event_id
             INNER JOIN "main"."sponsor_mappings" sm
               ON sm.received_sponsor_id = alias_s.id
             WHERE ue.user_id = ${user.id}

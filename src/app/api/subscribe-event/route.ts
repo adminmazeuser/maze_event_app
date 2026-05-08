@@ -70,7 +70,10 @@ export async function POST(request: NextRequest) {
      * ============================================================
      */
     if (uniqueAddIds.length > 0) {
-      const addInList = uniqueAddIds.map((id) => `'${id}'`).join(",");
+      const addInList = uniqueAddIds
+        .map((id) => Number(id))
+        .filter((n) => Number.isFinite(n))
+        .join(",");
 
       const eventsCheck = await kaman.kdl.executeSQL(
         `SELECT id FROM "main"."events" WHERE id IN (${addInList})`,
@@ -114,7 +117,7 @@ export async function POST(request: NextRequest) {
           VALUES (
             ${nextId},
             ${user.id},
-            '${eventId}',
+            ${Number(eventId)},
             '${subscribedAt}'
           )
         `;
@@ -131,7 +134,10 @@ export async function POST(request: NextRequest) {
      * ============================================================
      */
     if (uniqueRemoveIds.length > 0) {
-      const removeInList = uniqueRemoveIds.map((id) => `'${id}'`).join(",");
+      const removeInList = uniqueRemoveIds
+        .map((id) => Number(id))
+        .filter((n) => Number.isFinite(n))
+        .join(",");
 
       const existingForRemove = await kaman.kdl.executeSQL(
         `SELECT event_id FROM "main"."user_events"
@@ -153,7 +159,7 @@ export async function POST(request: NextRequest) {
         const deleteSQL = `
           DELETE FROM "main"."user_events"
           WHERE user_id = ${user.id}
-          AND event_id = '${eventId}'
+          AND event_id = ${Number(eventId)}
         `;
 
         await kaman.kdl.executeSQL(deleteSQL, lakeName);

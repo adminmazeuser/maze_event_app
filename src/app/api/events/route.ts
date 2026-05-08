@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { getKamanClient } from "@/lib/kaman";
 import {
   createTable,
-  getLastInsertedRow,
   insertIntoKDL,
   updateInKDL,
   deleteFromKDL,
@@ -39,9 +38,14 @@ export async function GET(request: NextRequest) {
     const limit = Number(searchParams.get("limit") || 10);
     const offset = (page - 1) * limit;
 
-    const roleParam = searchParams.get("role");
     const tier = searchParams.get("tier");
     const changedParam = searchParams.get("changed");
+    const search = searchParams.get("search")?.trim() || null;
+    const statusParam = searchParams.get("status")?.trim() || null;
+
+    const ALLOWED_STATUSES = ["Active", "Upcoming", "Completed"];
+    const status =
+      statusParam && ALLOWED_STATUSES.includes(statusParam) ? statusParam : null;
 
     const changed =
       changedParam?.toLowerCase() === "true"
@@ -54,9 +58,10 @@ export async function GET(request: NextRequest) {
       page,
       limit,
       offset,
-      roleParam,
       tier,
       changed,
+      search,
+      status,
     });
 
     /**
@@ -116,43 +121,14 @@ export async function GET(request: NextRequest) {
 
       /**
        * ============================================================
-       * STEP 4: EFFECTIVE ROLE
+       * STEP 4: EFFECTIVE ROLE (derived from kaman roles)
        * ============================================================
        */
 
-      if (roleParam) {
-        switch (roleParam) {
-          case "admin":
-          case "Client Administrator":
-            if (!isAdmin) {
-              return NextResponse.json(
-                { error: "Admin access denied" },
-                { status: 403 },
-              );
-            }
-
-            effectiveRole = "admin";
-            break;
-
-          case "subscriber":
-            if (!isSubscriber) {
-              return NextResponse.json(
-                { error: "Subscriber access denied" },
-                { status: 403 },
-              );
-            }
-
-            effectiveRole = "subscriber";
-            break;
-
-          default:
-            return NextResponse.json(
-              {
-                error: `Invalid role '${roleParam}'`,
-              },
-              { status: 400 },
-            );
-        }
+      if (isAdmin) {
+        effectiveRole = "admin";
+      } else if (isSubscriber) {
+        effectiveRole = "subscriber";
       }
     }
 
@@ -252,14 +228,19 @@ export async function GET(request: NextRequest) {
           s.event_id,
           s.name,
           s.logo_url,
-          s.tier,
+          s.tier AS raw_tier,
+          t.tier_name AS canonical_tier,
           s.website_url,
           s.changed,
           s.created_at,
           s.updated_at
         FROM "${schema}"."sponsors" s
+        LEFT JOIN "${schema}"."mapping_tier_name" m
+          ON m.found_name = s.tier
+        LEFT JOIN "${schema}"."tiers" t
+          ON t.id = m.tier_id
         ${whereClause}
-        ORDER BY s.id
+        ORDER BY s.event_id DESC, s.id DESC
         LIMIT ${limit}
         OFFSET ${offset}
       `;
@@ -326,7 +307,7 @@ export async function GET(request: NextRequest) {
         id: sponsor.id,
         user_id: userId, // add subscriber user id
         name: sponsor.name,
-        tier: sponsor.tier,
+        tier: (sponsor.canonical_tier as string | null) ?? sponsor.raw_tier,
         logo_url: sponsor.logo_url,
         website_url: sponsor.website_url,
         changed: sponsor.changed,
@@ -355,7 +336,22 @@ export async function GET(request: NextRequest) {
      * ============================================================
      */
 
-    const whereClause = "";
+    const eventFilters: string[] = [];
+
+    if (search) {
+      const escapedSearch = search.replace(/'/g, "''");
+      eventFilters.push(
+        `(LOWER(e.name) LIKE LOWER('%${escapedSearch}%') OR LOWER(e.location) LIKE LOWER('%${escapedSearch}%'))`,
+      );
+    }
+
+    if (status) {
+      eventFilters.push(`e.status = '${status}'`);
+    }
+
+    const whereClause = eventFilters.length
+      ? `WHERE ${eventFilters.join(" AND ")}`
+      : "";
 
     const dataSQL = `
       SELECT
@@ -376,7 +372,7 @@ export async function GET(request: NextRequest) {
       LEFT JOIN "${schema}"."sponsors" s
         ON e.id = s.event_id
       ${whereClause}
-      ORDER BY e.id
+      ORDER BY CAST(e.id AS INTEGER) DESC
     `;
 
     const countSQL = `
@@ -541,20 +537,44 @@ export async function POST(request: NextRequest) {
         }
       }
       const lakehouse = process.env.KDL_LAKEHOUSE || "mazeevents";
-      const lastRow = await getLastInsertedRow(
-        token,
-        lakehouse,
-        "events",
-        "main",
-      );
-      console.log("==========lastrow==============");
-      console.log(lastRow);
-      console.log("==========lastrow==============");
+      const eventsSchema = EVENTS_TABLE?.schema_name || "main";
+      const eventsTable = EVENTS_TABLE?.table_name || "events";
 
-      const lastIdRaw = lastRow?.id;
-      const lastId =
-        typeof lastIdRaw === "number" ? lastIdRaw : Number(lastIdRaw || 0);
-      const nextId = Number.isFinite(lastId) ? lastId + 1 : 1;
+      // Pull all existing ids and compute the next available one in JS.
+      // Casting to INTEGER makes this robust whether the column is stored
+      // as VARCHAR (legacy data) or INTEGER (new schema). Doing the
+      // uniqueness check in code also guards against KDL upserting on a
+      // colliding id.
+      const allIdsSQL = `
+        SELECT CAST(id AS INTEGER) AS id_int
+        FROM "${eventsSchema}"."${eventsTable}"
+      `;
+      const allIdsResult = await kaman.kdl.executeSQL(allIdsSQL, lakehouse);
+      const existingIds = new Set<number>(
+        ((allIdsResult?.data || []) as unknown[])
+          .map((row) => {
+            const r = row as Record<string, unknown>;
+            const n = Number(r.id_int);
+            return Number.isFinite(n) ? n : null;
+          })
+          .filter((n): n is number => n !== null)
+      );
+
+      const maxId = existingIds.size === 0 ? 0 : Math.max(...existingIds);
+      let nextId = maxId + 1;
+      while (existingIds.has(nextId)) {
+        nextId += 1;
+      }
+
+      console.log(
+        "[Events POST] computed nextId:",
+        nextId,
+        "(existing count=",
+        existingIds.size,
+        ", max=",
+        maxId,
+        ")"
+      );
 
       const valueData = {
         id: nextId,
@@ -573,7 +593,7 @@ export async function POST(request: NextRequest) {
       const result = await insertIntoKDL(token, "events", [valueData]);
       console.log(" Insert result:", result);
 
-      return NextResponse.json(valueData, { status: 201 });
+      return NextResponse.json(result, { status: 201 });
     } catch (error) {
       console.error("[User] KDL insert error:", error);
       return NextResponse.json(
@@ -615,12 +635,17 @@ export async function PUT(request: NextRequest) {
     const token:any = await getToken();
     const kaman = getKamanClient(token);
 
+    const eventId = Number(body.id);
+    if (!Number.isFinite(eventId)) {
+      return NextResponse.json({ error: "Invalid event id" }, { status: 400 });
+    }
+
     // Check if the event exists
     const existingEvent = await kaman.kdl.query({
       lakeName: process.env.KDL_LAKEHOUSE || "mazeevents",
       schemaName: EVENTS_TABLE?.schema_name || "main",
       tableName: EVENTS_TABLE?.table_name || "events",
-      where: `id = '${body.id}'`,
+      where: `id = ${eventId}`,
     });
 
     if (existingEvent.data.length === 0) {
@@ -641,7 +666,7 @@ export async function PUT(request: NextRequest) {
         status: body.status,
         isFree: body.isFree,
       },
-      `id = '${body.id}'`,
+      `id = ${eventId}`,
     );
 
     if (!success) {
@@ -665,14 +690,19 @@ export async function PUT(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const id = searchParams.get("id");
+    const idParam = searchParams.get("id");
 
     // Validate the ID parameter
-    if (!id) {
+    if (!idParam) {
       return NextResponse.json(
         { error: "Event ID is required" },
         { status: 400 },
       );
+    }
+
+    const eventId = Number(idParam);
+    if (!Number.isFinite(eventId)) {
+      return NextResponse.json({ error: "Invalid event id" }, { status: 400 });
     }
 
     const token:any = await getToken();
@@ -683,7 +713,7 @@ export async function DELETE(request: NextRequest) {
       lakeName: process.env.KDL_LAKEHOUSE || "mazeevents",
       schemaName: EVENTS_TABLE?.schema_name || "main",
       tableName: EVENTS_TABLE?.table_name || "events",
-      where: `id = '${id}'`,
+      where: `id = ${eventId}`,
     });
 
     if (existingEvent.data.length === 0) {
@@ -694,7 +724,7 @@ export async function DELETE(request: NextRequest) {
     const success = await deleteFromKDL(
       token as string,
       "events",
-      `id = '${id}'`,
+      `id = ${eventId}`,
     );
 
     if (!success) {

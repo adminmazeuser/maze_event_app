@@ -87,8 +87,8 @@ export function EventsTable({
       <div className="rounded-lg border overflow-hidden flex-1 min-h-0">
         <div className="overflow-x-auto overflow-y-auto min-h-0">
           <Table>
-            <TableHeader>
-              <TableRow className="sticky top-0 z-10 bg-background bg-opacity-95 bg-clip-padding border-b border-slate-200">
+            <TableHeader className="sticky top-0 z-20 bg-background border-b">
+              <TableRow>
                 <TableHead className="text-left font-semibold text-foreground w-10"></TableHead>
                 <TableHead className="text-left w-72 font-semibold text-foreground">Event</TableHead>
                 <TableHead className="text-right font-semibold text-foreground whitespace-nowrap">Start Date</TableHead>

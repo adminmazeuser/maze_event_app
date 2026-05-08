@@ -21,6 +21,13 @@ import {
   ChevronUp,
   Globe,
 } from "lucide-react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { cn, fetchWithAuth } from "@/lib/utils";
 import { SponsorsPageHeader } from "./SponsorsPageHeader";
 import { SponsorsFilters } from "./SponsorsFilters";
@@ -66,7 +73,8 @@ const getTierColor = (tier: string | null | undefined) => {
     : "bg-gray-100 text-gray-600 border-gray-300";
 };
 
-const ITEMS_PER_PAGE = 10;
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
+const DEFAULT_PAGE_SIZE = PAGE_SIZE_OPTIONS[0];
 
 export function SubscriberSponsorsView() {
   const [events, setEvents] = useState<Event[]>([]);
@@ -82,6 +90,7 @@ export function SubscriberSponsorsView() {
   const [filterEvent, setFilterEvent] = useState("all");
   const [filterTier, setFilterTier] = useState("all");
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [selectedSponsors, setSelectedSponsors] = useState<string[]>([]);
   const [sponsorOptions, setSponsorOptions] = useState<string[]>([]);
   const [sponsorsOptionsPage, setSponsorsOptionsPage] = useState(1);
@@ -97,7 +106,7 @@ export function SubscriberSponsorsView() {
     try {
       const query = new URLSearchParams();
       query.set("page", String(pageNo));
-      query.set("limit", String(ITEMS_PER_PAGE));
+      query.set("limit", String(pageSize));
       if (selectedSponsors.length > 0)
         query.set("sponsors", selectedSponsors.join(","));
 
@@ -129,12 +138,12 @@ export function SubscriberSponsorsView() {
     } finally {
       setLoading(false);
     }
-  }, [selectedSponsors]);
+  }, [selectedSponsors, pageSize]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPage(1);
-  }, [searchQuery, filterEvent, filterTier, selectedSponsors]);
+  }, [searchQuery, filterEvent, filterTier, selectedSponsors, pageSize]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -518,13 +527,37 @@ export function SubscriberSponsorsView() {
       {/* Fixed pagination footer */}
       {pagination.totalPages > 0 && (
         <div className="flex-none border-t bg-muted/20 px-6 py-3">
-          <EventPagination
-            page={page}
-            totalPages={pagination.totalPages}
-            totalItems={pagination.total}
-            itemsPerPage={ITEMS_PER_PAGE}
-            onPageChange={setPage}
-          />
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted-foreground">
+                Rows per page
+              </span>
+              <Select
+                value={String(pageSize)}
+                onValueChange={(value) => setPageSize(Number(value))}
+              >
+                <SelectTrigger className="h-8 w-[80px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PAGE_SIZE_OPTIONS.map((size) => (
+                    <SelectItem key={size} value={String(size)}>
+                      {size}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex-1 min-w-[200px]">
+              <EventPagination
+                page={page}
+                totalPages={pagination.totalPages}
+                totalItems={pagination.total}
+                itemsPerPage={pageSize}
+                onPageChange={setPage}
+              />
+            </div>
+          </div>
         </div>
       )}
     </div>

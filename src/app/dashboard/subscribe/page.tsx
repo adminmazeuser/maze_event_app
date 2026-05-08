@@ -12,6 +12,13 @@ import {
   AlertDialogDescription,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { fetchWithAuth } from "@/lib/utils";
 import { CalendarCheck2, Loader2, Search, X, AlertCircle } from "lucide-react";
 import { getUserFromCookie } from "@/lib/getUserFromCookie";
@@ -28,7 +35,8 @@ const STATUS_OPTIONS = [
   { label: "Completed", value: "Completed" },
 ];
 
-const ITEMS_PER_PAGE = 10;
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
+const DEFAULT_PAGE_SIZE = PAGE_SIZE_OPTIONS[0];
 
 export default function SubscribePage() {
   const [events, setEvents] = useState<SubscribeEvent[]>([]);
@@ -54,6 +62,7 @@ export default function SubscribePage() {
   // View & pagination
   const [view, setView] = useState<ViewMode>("list");
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [total,setTotal] = useState(0);
 
   const loadEvents = useCallback(
@@ -62,7 +71,7 @@ export default function SubscribePage() {
     try {
       const query = new URLSearchParams();
       query.set("page", String(pageNo));
-      query.set("limit", String(ITEMS_PER_PAGE));
+      query.set("limit", String(pageSize));
 
       if (search.trim()) query.set("location", search.trim());
       if (status) query.set("status", status);
@@ -100,7 +109,7 @@ export default function SubscribePage() {
       setLoading(false);
     }
     },
-    [fromDate, search, status, toDate],
+    [fromDate, search, status, toDate, pageSize],
   );
 
   useEffect(() => {
@@ -144,7 +153,7 @@ export default function SubscribePage() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPage(1);
-  }, [search, status, fromDate, toDate, view]);
+  }, [search, status, fromDate, toDate, view, pageSize]);
 
 
   const paginatedEvents = filteredEvents;
@@ -375,13 +384,37 @@ export default function SubscribePage() {
         {/* Fixed pagination footer */}
         {!loading && filteredEvents.length > 0 && (
           <div className="flex-none border-t bg-muted/20 px-6 py-3">
-            <EventPagination
-              page={page}
-              totalPages={totalPages}
-              totalItems={total}
-              itemsPerPage={ITEMS_PER_PAGE}
-              onPageChange={setPage}
-            />
+            <div className="flex items-center justify-between gap-4 flex-wrap">
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-muted-foreground">
+                  Rows per page
+                </span>
+                <Select
+                  value={String(pageSize)}
+                  onValueChange={(value) => setPageSize(Number(value))}
+                >
+                  <SelectTrigger className="h-8 w-[80px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {PAGE_SIZE_OPTIONS.map((size) => (
+                      <SelectItem key={size} value={String(size)}>
+                        {size}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="flex-1 min-w-[200px]">
+                <EventPagination
+                  page={page}
+                  totalPages={totalPages}
+                  totalItems={total}
+                  itemsPerPage={pageSize}
+                  onPageChange={setPage}
+                />
+              </div>
+            </div>
           </div>
         )}
 

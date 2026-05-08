@@ -72,6 +72,22 @@ function getEventField(evt: AdminEvent, field: string): string {
   }
 }
 
+function getTodayLocalISO(): string {
+  const d = new Date();
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function getDerivedStatus(startDate: string, endDate: string): string | null {
+  if (!startDate || !endDate) return null;
+  const today = getTodayLocalISO();
+  if (today < startDate) return "Upcoming";
+  if (today > endDate) return "Completed";
+  return "Active";
+}
+
 export function EventFormDialog({
   open,
   onOpenChange,
@@ -91,7 +107,7 @@ export function EventFormDialog({
         location: editingEvent.location,
         sponsorsPortalLink: getEventField(editingEvent, "sponsorsPortalLink"),
         status: editingEvent.status,
-        isFree: editingEvent.isFree ?? true,
+        isFree: editingEvent.isFree ?? false,
       });
     } else if (open) {
       setForm(emptyForm);
@@ -149,9 +165,17 @@ export function EventFormDialog({
                 <Input
                   type="date"
                   value={form.startDate}
-                  onChange={(e) =>
-                    setForm({ ...form, startDate: e.target.value })
-                  }
+                  onChange={(e) => {
+                    const startDate = e.target.value;
+                    setForm((prev) => {
+                      const derived = getDerivedStatus(startDate, prev.endDate);
+                      return {
+                        ...prev,
+                        startDate,
+                        status: derived ?? prev.status,
+                      };
+                    });
+                  }}
                 />
               </div>
               <div className="space-y-2">
@@ -159,9 +183,17 @@ export function EventFormDialog({
                 <Input
                   type="date"
                   value={form.endDate}
-                  onChange={(e) =>
-                    setForm({ ...form, endDate: e.target.value })
-                  }
+                  onChange={(e) => {
+                    const endDate = e.target.value;
+                    setForm((prev) => {
+                      const derived = getDerivedStatus(prev.startDate, endDate);
+                      return {
+                        ...prev,
+                        endDate,
+                        status: derived ?? prev.status,
+                      };
+                    });
+                  }}
                 />
               </div>
             </div>

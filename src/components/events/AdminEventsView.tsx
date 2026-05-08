@@ -63,6 +63,7 @@ interface AdminEvent {
   created_at?: string;
   createdAt?: string;
   isFree?: boolean;
+  sponsors?: Array<{ id: number | string }>;
 }
 
 interface AdminSponsor {
@@ -195,9 +196,6 @@ export function AdminEventsView() {
   const [sheetSponsors, setSheetSponsors] = useState<AdminSponsor[]>([]);
   const [sheetLogs, setSheetLogs] = useState<ScrapeLog[]>([]);
   const [sheetLoading, setSheetLoading] = useState(false);
-  const [sponsorCounts, setSponsorCounts] = useState<Record<string, number>>(
-    {}
-  );
   const [scrapingEventId, setScrapingEventId] = useState<
     string | number | null
   >(null);
@@ -209,9 +207,15 @@ export function AdminEventsView() {
     async (page = 1, limit = pageSize) => {
       setLoading(true);
       try {
-        const response = await fetchWithAuth(
-          `/api/events?page=${page}&limit=${limit}&role=admin`
-        );
+        const params = new URLSearchParams({
+          page: String(page),
+          limit: String(limit),
+          role: "admin",
+        });
+        if (searchQuery.trim()) params.set("search", searchQuery.trim());
+        if (filterStatus !== "all") params.set("status", filterStatus);
+
+        const response = await fetchWithAuth(`/api/events?${params.toString()}`);
         if (!response.ok) {
           const errorData = await response.json();
           throw new Error(errorData.error || "Failed to fetch events");
@@ -230,39 +234,19 @@ export function AdminEventsView() {
         setLoading(false);
       }
     },
-    [pageSize]
+    [pageSize, searchQuery, filterStatus]
   );
 
   useEffect(() => {
-    fetchEvents(1, pageSize);
+    const t = setTimeout(() => {
+      fetchEvents(1, pageSize);
+    }, 300);
+    return () => clearTimeout(t);
   }, [fetchEvents, pageSize]);
 
   const handlePageSizeChange = (size: number) => {
     setPageSize(size);
   };
-
-  useEffect(() => {
-    const loadCounts = async () => {
-      try {
-        const response = await fetchWithAuth("/api/sponsors?limit=10000");
-        if (!response.ok) {
-          setSponsorCounts({});
-          return;
-        }
-        const data = await response.json();
-        const allSponsors: AdminSponsor[] = data.data || [];
-        const counts: Record<string, number> = {};
-        for (const sp of allSponsors) {
-          const key = String(sp.event_id);
-          counts[key] = (counts[key] || 0) + 1;
-        }
-        setSponsorCounts(counts);
-      } catch {
-        setSponsorCounts({});
-      }
-    };
-    if (events.length > 0) loadCounts();
-  }, [events]);
 
   const openSheet = async (evt: AdminEvent) => {
     setSheetEvent(evt);
@@ -300,14 +284,11 @@ export function AdminEventsView() {
         fetchSponsorsForEvent(evt.id),
         fetchScrapeLogsForEvent(evt.id),
       ]);
-      setSponsorCounts((prev) => ({
-        ...prev,
-        [String(evt.id)]: sponsors.length,
-      }));
       if (sheetEvent && String(sheetEvent.id) === String(evt.id)) {
         setSheetSponsors(sponsors);
         setSheetLogs(logs);
       }
+      await fetchEvents(pagination.page, pageSize);
     } catch (error: any) {
       toast.error(error.message || "Scrape failed");
     } finally {
@@ -353,8 +334,8 @@ export function AdminEventsView() {
   const handleDelete = async (id: string | number) => {
     try {
       await deleteEvent(id);
-      setEvents((prev) => prev.filter((e) => e.id !== id));
       toast.success("Event deleted");
+      await fetchEvents(pagination.page, pageSize);
     } catch (error: any) {
       toast.error(error.message || "Failed to delete event");
     }
@@ -372,17 +353,7 @@ export function AdminEventsView() {
     }
   };
 
-  const filteredEvents = events.filter((evt) => {
-    if (filterStatus !== "all" && evt.status !== filterStatus) return false;
-    if (searchQuery) {
-      const query = searchQuery.toLowerCase();
-      return (
-        evt.name.toLowerCase().includes(query) ||
-        evt.location.toLowerCase().includes(query)
-      );
-    }
-    return true;
-  });
+  const filteredEvents = events;
 
   const totalPages = Math.ceil(pagination.total / pageSize);
 
@@ -421,12 +392,12 @@ export function AdminEventsView() {
         {/* Sticky Header */}
         <TableHeader className="sticky top-0 z-20 bg-background border-b">
           <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead>Dates</TableHead>
-            <TableHead>Location</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>Type</TableHead>
-            <TableHead>Sponsors</TableHead>
+           <TableHead className="font-bold">Name</TableHead>
+<TableHead className="font-bold">Dates</TableHead>
+<TableHead className="font-bold">Location</TableHead>
+<TableHead className="font-bold">Status</TableHead>
+<TableHead className="font-bold">Type</TableHead>
+<TableHead className="font-bold">Sponsors</TableHead>
             <TableHead className="text-center">Actions</TableHead>
           </TableRow>
         </TableHeader>
@@ -477,7 +448,7 @@ export function AdminEventsView() {
             </TableRow>
           ) : (
             filteredEvents.map((evt, index) => {
-              const count = sponsorCounts[String(evt.id)] ?? 0;
+              const count = evt.sponsors?.length ?? 0;
               const isScraping = scrapingEventId === evt.id;
               const portalLink = getEventField(evt, "sponsorsPortalLink");
 

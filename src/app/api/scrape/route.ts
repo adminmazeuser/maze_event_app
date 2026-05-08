@@ -346,6 +346,14 @@ async function extractSponsorsViaAgent(
   console.log(`[Scrape:Agent] Prompt: ${prompt.substring(0, 150)}...`);
 
   try {
+    console.log("======================extractSponsorsViaAgent============================");
+    
+    console.log("Start extracting sponsors");
+    console.log("SCRAPE_EXPERT_ID",SCRAPE_EXPERT_ID);
+    console.log("SPONSOR_EXTRACTION_TOOL",SPONSOR_EXTRACTION_TOOL);
+    
+    
+    console.log("======================extractSponsorsViaAgent============================");
     for await (const msg of kaman.chat.sendMessage({
       sessionId,
       expertId: SCRAPE_EXPERT_ID,

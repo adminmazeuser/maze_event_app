@@ -52,7 +52,8 @@ import { EventPagination } from "@/components/events/EventPagination";
 import { SponsorsPageHeader } from "./SponsorsPageHeader";
 import { SponsorsFilters } from "./SponsorsFilters";
 
-const ITEMS_PER_PAGE = 10;
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
+const DEFAULT_PAGE_SIZE = PAGE_SIZE_OPTIONS[0];
 const MERGE_DROPDOWN_LIMIT = 20;
 
 interface SponsorEvent {
@@ -110,6 +111,7 @@ export function AdminSponsorsView() {
 
   // Pagination
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [pagination, setPagination] = useState<PaginationData>({
     page: 1,
     total: 0,
@@ -153,7 +155,7 @@ export function AdminSponsorsView() {
       setLoading(true);
       try {
         const params = new URLSearchParams();
-        params.append("limit", String(ITEMS_PER_PAGE));
+        params.append("limit", String(pageSize));
         params.append("page", String(currentPage));
 
         if (filterEvent !== "all") {
@@ -174,7 +176,7 @@ export function AdminSponsorsView() {
         if (res.ok) {
           const data = await res.json();
           const total = data.pagination?.total ?? 0;
-          const limit = data.pagination?.limit ?? ITEMS_PER_PAGE;
+          const limit = data.pagination?.limit ?? pageSize;
           const totalPages = total > 0 ? Math.ceil(total / limit) : 0;
 
           setSponsors(data.data || []);
@@ -196,14 +198,14 @@ export function AdminSponsorsView() {
         setLoading(false);
       }
     },
-    [filterEvent, filterTier, filterChanged],
+    [filterEvent, filterTier, filterChanged, pageSize],
   );
 
   // Load on mount and reload when filters change
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     loadSponsors(1);
-  }, [loadSponsors, filterEvent, filterTier, filterChanged]);
+  }, [loadSponsors, filterEvent, filterTier, filterChanged, pageSize]);
 
   // Client-side search filter
   const filteredSponsors = useMemo(() => {
@@ -749,13 +751,37 @@ export function AdminSponsorsView() {
       {/* Fixed pagination footer */}
       {!loading && pagination.total > 0 && (
         <div className="flex-none border-t bg-muted/20 px-6 py-3">
-          <EventPagination
-            page={page}
-            totalPages={pagination.totalPages}
-            totalItems={pagination.total}
-            itemsPerPage={ITEMS_PER_PAGE}
-            onPageChange={handlePageChange}
-          />
+          <div className="flex items-center justify-between gap-4 flex-wrap">
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted-foreground">
+                Rows per page
+              </span>
+              <Select
+                value={String(pageSize)}
+                onValueChange={(value) => setPageSize(Number(value))}
+              >
+                <SelectTrigger className="h-8 w-[80px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PAGE_SIZE_OPTIONS.map((size) => (
+                    <SelectItem key={size} value={String(size)}>
+                      {size}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex-1 min-w-[200px]">
+              <EventPagination
+                page={page}
+                totalPages={pagination.totalPages}
+                totalItems={pagination.total}
+                itemsPerPage={pageSize}
+                onPageChange={handlePageChange}
+              />
+            </div>
+          </div>
         </div>
       )}
 

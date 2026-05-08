@@ -18,11 +18,19 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { CalendarDays, Sparkles, Info } from "lucide-react";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { fetchWithAuth } from "@/lib/utils";
 import { EventPagination } from "@/components/events/EventPagination";
 import { getTierConfig } from "@/lib/tierStyles";
 
-const ITEMS_PER_PAGE = 10;
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
+const DEFAULT_PAGE_SIZE = PAGE_SIZE_OPTIONS[0];
 
 interface SponsorEvent {
   id: string;
@@ -64,6 +72,7 @@ export function SubscriberEventsView() {
   const [includePast, setIncludePast] = useState(true);
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
 
   const page = Number(searchParams.get("page") || 1);
   const tier = searchParams.get("tier") || "";
@@ -75,7 +84,7 @@ export function SubscriberEventsView() {
       try {
         const query = new URLSearchParams(searchParams);
         query.set("role", "subscriber");
-        query.set("limit", String(ITEMS_PER_PAGE));
+        query.set("limit", String(pageSize));
 
         const res = await fetchWithAuth(`/api/events?${query.toString()}`);
 
@@ -94,7 +103,14 @@ export function SubscriberEventsView() {
     };
 
     loadData();
-  }, [searchParams]);
+  }, [searchParams, pageSize]);
+
+  const handlePageSizeChange = (size: number) => {
+    setPageSize(size);
+    const params = new URLSearchParams(searchParams);
+    params.set("page", "1");
+    router.push(`${pathname}?${params.toString()}`);
+  };
 
   const updateFilters = (key: string, value: string) => {
     const params = new URLSearchParams(searchParams);
@@ -261,36 +277,31 @@ export function SubscriberEventsView() {
       </div>
 
       <div className="rounded-lg border overflow-hidden bg-card">
-        <div className="overflow-x-auto border-b bg-background">
-          <Table className="min-w-full table-fixed">
-            <TableHeader className="bg-background">
-              <TableRow className="bg-muted/40 hover:bg-muted/40">
-                <TableHead className="font-semibold text-foreground">
-                  Sponsors
-                </TableHead>
-                <TableHead className="font-semibold text-foreground">
-                  Event
-                </TableHead>
-                <TableHead className="font-semibold text-foreground">
-                  Tier
-                </TableHead>
-                <TableHead className="font-semibold text-foreground">
-                  Last Updated
-                </TableHead>
-                <TableHead className="font-semibold text-foreground">
-                  Status
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-          </Table>
-        </div>
-
         <div className="max-h-[50vh] min-h-[20vh] overflow-y-auto">
           <div className="overflow-x-auto min-w-full">
             <Table className="min-w-full table-fixed">
+              <TableHeader className="sticky top-0 z-20 bg-background border-b">
+                <TableRow className="bg-muted/40 hover:bg-muted/40">
+                  <TableHead className="font-semibold text-foreground">
+                    Sponsors
+                  </TableHead>
+                  <TableHead className="font-semibold text-foreground">
+                    Event
+                  </TableHead>
+                  <TableHead className="font-semibold text-foreground">
+                    Tier
+                  </TableHead>
+                  <TableHead className="font-semibold text-foreground">
+                    Last Updated
+                  </TableHead>
+                  <TableHead className="font-semibold text-foreground">
+                    Status
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
               <TableBody>
                 {loading ? (
-                  Array.from({ length: ITEMS_PER_PAGE }).map((_, i) => (
+                  Array.from({ length: pageSize }).map((_, i) => (
                     <TableRow key={i}>
                       <TableCell>
                         <div className="flex items-center gap-2.5">
@@ -396,34 +407,37 @@ export function SubscriberEventsView() {
 
         <div className="border-t px-4 py-3 bg-muted/20">
           <div className="flex items-center justify-between gap-4 flex-wrap">
-            <span className="text-sm text-muted-foreground">
-              {pagination.total > 0 ? (
-                <>
-                  Showing{" "}
-                  <span className="font-medium text-foreground">
-                    {(page - 1) * ITEMS_PER_PAGE + 1}
-                  </span>
-                  {" – "}
-                  <span className="font-medium text-foreground">
-                    {Math.min(page * ITEMS_PER_PAGE, pagination.total)}
-                  </span>
-                  {" of "}
-                  <span className="font-medium text-foreground">
-                    {pagination.total}
-                  </span>{" "}
-                  event{pagination.total !== 1 ? "s" : ""}
-                </>
-              ) : (
-                <>0 events</>
-              )}
-            </span>
-            <EventPagination
-              page={page}
-              totalPages={Math.max(pagination.totalPages, 1)}
-              totalItems={pagination.total}
-              itemsPerPage={ITEMS_PER_PAGE}
-              onPageChange={handlePageChange}
-            />
+            <div className="flex items-center gap-2">
+              <span className="text-sm text-muted-foreground">
+                Rows per page
+              </span>
+              <Select
+                value={String(pageSize)}
+                onValueChange={(value) =>
+                  handlePageSizeChange(Number(value))
+                }
+              >
+                <SelectTrigger className="h-8 w-[80px]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PAGE_SIZE_OPTIONS.map((size) => (
+                    <SelectItem key={size} value={String(size)}>
+                      {size}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex-1 min-w-[200px]">
+              <EventPagination
+                page={page}
+                totalPages={Math.max(pagination.totalPages, 1)}
+                totalItems={pagination.total}
+                itemsPerPage={pageSize}
+                onPageChange={handlePageChange}
+              />
+            </div>
           </div>
         </div>
       </div>

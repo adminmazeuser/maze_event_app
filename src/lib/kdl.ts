@@ -90,7 +90,7 @@ export const TABLES: TableDefinition[] = [
     columns: [
       {
         name: "id",
-        type: "VARCHAR",
+        type: "INTEGER",
         nullable: false,
         description: "Event identifier",
       },
@@ -131,9 +131,9 @@ export const TABLES: TableDefinition[] = [
         description: "Link to the sponsors portal",
       },
       {
-        name: "isFree",
+        name: "is_free",
         type: "BOOLEAN",
-        nullable: false,
+        nullable: true,
         description: "Event type (Free, Paid)",
       },
       {
@@ -303,7 +303,7 @@ export const TABLES: TableDefinition[] = [
       },
       {
         name: "event_id",
-        type: "VARCHAR",
+        type: "INTEGER",
         nullable: false,
         description: "FK to events table",
       },
@@ -750,7 +750,9 @@ export async function insertIntoKDL(
       console.log(
         `[KDL] INSERT [${i + 1}/${data.length}] ${tableName}: ${sql.substring(0, 200)}...`,
       );
-      await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
+    const executeResponse =   await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
+    console.log("executeResponse===============>",executeResponse);
+    
       successCount++;
       console.log(`[KDL] INSERT [${i + 1}/${data.length}] ${tableName}: OK`);
     } catch (error: any) {
