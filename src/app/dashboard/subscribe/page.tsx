@@ -89,6 +89,10 @@ export default function SubscribePage() {
 
       setEvents(enriched);
       setSelected(new Set(subscribedIds));
+      // debug: log events and subscription info
+      console.log("SubscribePage: total events ->", allEvents.length);
+      console.log("SubscribePage: enriched events ->", enriched);
+      console.log("SubscribePage: subscribedIds ->", subscribedIds);
     } catch (err) {
       console.error("Failed to fetch events", err);
       setEvents([]);
