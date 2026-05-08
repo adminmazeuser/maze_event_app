@@ -25,6 +25,13 @@ import {
 } from "@/components/ui/table";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   Eye,
   Pencil,
   Trash2,
@@ -79,7 +86,8 @@ interface ScrapeLog {
   sponsors_found: number;
 }
 
-const ITEMS_PER_PAGE = 10;
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
+const DEFAULT_PAGE_SIZE = PAGE_SIZE_OPTIONS[0];
 
 const statusColors: Record<string, string> = {
   Active: "bg-green-100 text-green-800 border-green-200",
@@ -174,9 +182,10 @@ function getEventField(evt: AdminEvent, field: string): string {
 
 export function AdminEventsView() {
   const [events, setEvents] = useState<AdminEvent[]>([]);
+  const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [pagination, setPagination] = useState({
     page: 1,
-    limit: ITEMS_PER_PAGE,
+    limit: DEFAULT_PAGE_SIZE,
     total: 0,
   });
   const [loading, setLoading] = useState(true);
@@ -197,11 +206,11 @@ export function AdminEventsView() {
   const [filterStatus, setFilterStatus] = useState("all");
 
   const fetchEvents = useCallback(
-    async (page = 1) => {
+    async (page = 1, limit = pageSize) => {
       setLoading(true);
       try {
         const response = await fetchWithAuth(
-          `/api/events?page=${page}&limit=${ITEMS_PER_PAGE}&role=admin`
+          `/api/events?page=${page}&limit=${limit}&role=admin`
         );
         if (!response.ok) {
           const errorData = await response.json();
@@ -209,11 +218,11 @@ export function AdminEventsView() {
         }
         const data = await response.json();
         setEvents(data.data || []);
-        setPagination((prev) => ({
-          ...prev,
+        setPagination({
           page,
+          limit,
           total: data.pagination?.total || 0,
-        }));
+        });
       } catch (error: any) {
         toast.error(error.message || "Failed to load events");
         setEvents([]);
@@ -221,12 +230,16 @@ export function AdminEventsView() {
         setLoading(false);
       }
     },
-    []
+    [pageSize]
   );
 
   useEffect(() => {
-    fetchEvents(1);
-  }, [fetchEvents]);
+    fetchEvents(1, pageSize);
+  }, [fetchEvents, pageSize]);
+
+  const handlePageSizeChange = (size: number) => {
+    setPageSize(size);
+  };
 
   useEffect(() => {
     const loadCounts = async () => {
@@ -371,247 +384,306 @@ export function AdminEventsView() {
     return true;
   });
 
-  const totalPages = Math.ceil(pagination.total / ITEMS_PER_PAGE);
-  const displayStart = (pagination.page - 1) * ITEMS_PER_PAGE + 1;
-  const displayEnd = Math.min(
-    pagination.page * ITEMS_PER_PAGE,
-    pagination.total
-  );
+  const totalPages = Math.ceil(pagination.total / pageSize);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-64px)] overflow-hidden">
-      {/* Fixed header */}
-      <div className="flex-none px-6 pt-6 pb-4 border-b bg-background">
-        <EventsHeader
-          onRefresh={handleRefresh}
-          refreshing={refreshing}
-          onAddEvent={() => {
-            setEditingEvent(null);
-            setDialogOpen(true);
-          }}
-        />
-      </div>
+   <div className="flex flex-col h-[calc(100vh-64px)] bg-background p-6 gap-6 overflow-hidden">
 
-      {/* Fixed filters */}
-      <div className="flex-none px-6 py-4 border-b bg-muted/5">
-        <EventsFilters
-          filterStatus={filterStatus}
-          onStatusChange={setFilterStatus}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-        />
-      </div>
+  {/* Header Section */}
+  <div className="flex-none flex items-start justify-between">
+    <EventsHeader
+      onRefresh={handleRefresh}
+      refreshing={refreshing}
+      onAddEvent={() => {
+        setEditingEvent(null);
+        setDialogOpen(true);
+      }}
+    />
+  </div>
 
-      {/* Scrollable events table */}
-      <div className="flex-1 min-h-0 overflow-hidden">
-        <div className="h-full overflow-y-auto">
-          <Table>
-            <TableHeader className="sticky top-0 z-20 bg-background border-b shadow-sm">
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Dates</TableHead>
-              <TableHead>Location</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Type</TableHead>
-              <TableHead>Sponsors</TableHead>
-              <TableHead className="text-center">Actions</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {loading ? (
-              Array.from({ length: ITEMS_PER_PAGE }).map((_, i) => (
-                <TableRow key={`skeleton-${i}`}>
-                  <TableCell>
-                    <Skeleton className="h-4 w-32" />
-                  </TableCell>
-                  <TableCell>
-                    <Skeleton className="h-4 w-40" />
-                  </TableCell>
-                  <TableCell>
-                    <Skeleton className="h-4 w-24" />
-                  </TableCell>
-                  <TableCell>
-                    <Skeleton className="h-6 w-16" />
-                  </TableCell>
-                  <TableCell>
-                    <Skeleton className="h-6 w-16" />
-                  </TableCell>
-                  <TableCell>
-                    <Skeleton className="h-4 w-20" />
-                  </TableCell>
-                  <TableCell>
-                    <Skeleton className="h-8 w-24" />
-                  </TableCell>
-                </TableRow>
-              ))
-            ) : filteredEvents.length === 0 ? (
-              <TableRow>
-                <TableCell
-                  colSpan={7}
-                  className="text-center text-muted-foreground py-8"
-                >
-                  {events.length === 0
-                    ? "No events found. Create one to get started."
-                    : "No events match your filters."}
+  {/* Filters Card */}
+  <div className="flex-none rounded-xl border bg-card p-6 shadow-sm">
+    <EventsFilters
+      filterStatus={filterStatus}
+      onStatusChange={setFilterStatus}
+      searchQuery={searchQuery}
+      onSearchChange={setSearchQuery}
+    />
+  </div>
+
+  {/* Table Section */}
+  <div className="flex-1 min-h-0 overflow-hidden rounded-xl border bg-card shadow-sm flex flex-col">
+
+    {/* Scrollable Table */}
+    <div className="flex-1 min-h-0 overflow-y-auto">
+      <Table>
+
+        {/* Sticky Header */}
+        <TableHeader className="sticky top-0 z-20 bg-background border-b">
+          <TableRow>
+            <TableHead>Name</TableHead>
+            <TableHead>Dates</TableHead>
+            <TableHead>Location</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead>Type</TableHead>
+            <TableHead>Sponsors</TableHead>
+            <TableHead className="text-center">Actions</TableHead>
+          </TableRow>
+        </TableHeader>
+
+        <TableBody>
+          {loading ? (
+            Array.from({ length: Math.min(pageSize, 10) }).map((_, i) => (
+              <TableRow key={`skeleton-${i}`}>
+                <TableCell>
+                  <Skeleton className="h-4 w-32" />
+                </TableCell>
+
+                <TableCell>
+                  <Skeleton className="h-4 w-40" />
+                </TableCell>
+
+                <TableCell>
+                  <Skeleton className="h-4 w-24" />
+                </TableCell>
+
+                <TableCell>
+                  <Skeleton className="h-6 w-16" />
+                </TableCell>
+
+                <TableCell>
+                  <Skeleton className="h-6 w-16" />
+                </TableCell>
+
+                <TableCell>
+                  <Skeleton className="h-4 w-20" />
+                </TableCell>
+
+                <TableCell>
+                  <Skeleton className="h-8 w-24" />
                 </TableCell>
               </TableRow>
-            ) : (
-              filteredEvents.map((evt, index) => {
-                const count = sponsorCounts[String(evt.id)] ?? 0;
-                const isScraping = scrapingEventId === evt.id;
-                const portalLink = getEventField(evt, "sponsorsPortalLink");
-                return (
-                  <TableRow key={`${evt.id}-${index}`}>
-                    <TableCell className="font-medium">{evt.name}</TableCell>
-                    <TableCell className="text-sm text-muted-foreground">
-                      {getEventField(evt, "startDate")} –{" "}
-                      {getEventField(evt, "endDate")}
-                    </TableCell>
-                    <TableCell className="text-sm">{evt.location}</TableCell>
-                    <TableCell>
-                      <Badge
-                        className={statusColors[evt.status]}
-                        variant="outline"
-                      >
-                        {evt.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <Badge
-                        className={
-                          evt.isFree
-                            ? statusColors["Free"]
-                            : statusColors["Paid"]
-                        }
-                        variant="outline"
-                      >
-                        {evt.isFree ? (
-                          <Gift className="h-3.5 w-3.5 mr-1" />
-                        ) : (
-                          <DollarSign className="h-3.5 w-3.5 mr-1" />
-                        )}
-                        {evt.isFree ? "Free" : "Paid"}
-                      </Badge>
-                    </TableCell>
-                    <TableCell>
-                      <div className="flex items-center gap-1">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="gap-1 text-primary"
-                          onClick={() => openSheet(evt)}
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          {count} sponsors
-                        </Button>
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <div className="flex justify-end gap-1">
-                        {portalLink && (
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => handleScrape(evt)}
-                            disabled={isScraping}
-                            title="Scrape sponsors from portal"
-                          >
-                            {isScraping ? (
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                              <RefreshCw className="h-4 w-4" />
-                            )}
-                          </Button>
-                        )}
+            ))
+          ) : filteredEvents.length === 0 ? (
+            <TableRow>
+              <TableCell
+                colSpan={7}
+                className="text-center text-muted-foreground py-8"
+              >
+                {events.length === 0
+                  ? "No events found. Create one to get started."
+                  : "No events match your filters."}
+              </TableCell>
+            </TableRow>
+          ) : (
+            filteredEvents.map((evt, index) => {
+              const count = sponsorCounts[String(evt.id)] ?? 0;
+              const isScraping = scrapingEventId === evt.id;
+              const portalLink = getEventField(evt, "sponsorsPortalLink");
+
+              return (
+                <TableRow key={`${evt.id}-${index}`}>
+
+                  {/* Name */}
+                  <TableCell className="font-semibold text-foreground">
+                    {evt.name}
+                  </TableCell>
+
+                  {/* Dates */}
+                  <TableCell className="text-sm text-muted-foreground">
+                    {getEventField(evt, "startDate")} —{" "}
+                    {getEventField(evt, "endDate")}
+                  </TableCell>
+
+                  {/* Location */}
+                  <TableCell className="text-sm">
+                    {evt.location}
+                  </TableCell>
+
+                  {/* Status */}
+                  <TableCell>
+                    <Badge
+                      className={statusColors[evt.status]}
+                      variant="outline"
+                    >
+                      {evt.status}
+                    </Badge>
+                  </TableCell>
+
+                  {/* Event Type */}
+                  <TableCell>
+                    <Badge
+                      className={
+                        evt.isFree
+                          ? statusColors["Free"]
+                          : statusColors["Paid"]
+                      }
+                      variant="outline"
+                    >
+                      {evt.isFree ? (
+                        <Gift className="h-3.5 w-3.5 mr-1" />
+                      ) : (
+                        <DollarSign className="h-3.5 w-3.5 mr-1" />
+                      )}
+
+                      {evt.isFree ? "Free" : "Paid"}
+                    </Badge>
+                  </TableCell>
+
+                  {/* Sponsors */}
+                  <TableCell>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="gap-1 text-primary"
+                      onClick={() => openSheet(evt)}
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      {count} sponsors
+                    </Button>
+                  </TableCell>
+
+                  {/* Actions */}
+                  <TableCell className="text-right">
+                    <div className="flex justify-end gap-1">
+
+                      {/* Scrape */}
+                      {portalLink && (
                         <Button
                           variant="ghost"
                           size="icon"
-                          onClick={() => {
-                            setEditingEvent(evt);
-                            setDialogOpen(true);
-                          }}
+                          onClick={() => handleScrape(evt)}
+                          disabled={isScraping}
+                          title="Scrape sponsors from portal"
                         >
-                          <Pencil className="h-4 w-4" />
+                          {isScraping ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <RefreshCw className="h-4 w-4" />
+                          )}
                         </Button>
-                        <AlertDialog>
-                          <AlertDialogTrigger asChild>
-                            <Button variant="ghost" size="icon">
-                              <Trash2 className="h-4 w-4 text-destructive" />
-                            </Button>
-                          </AlertDialogTrigger>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>
-                                Delete &quot;{evt.name}&quot;?
-                              </AlertDialogTitle>
-                              <AlertDialogDescription>
-                                This action cannot be undone. All associated
-                                sponsor data will be removed.
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            <AlertDialogFooter>
-                              <AlertDialogCancel>Cancel</AlertDialogCancel>
-                              <AlertDialogAction
-                                onClick={() => handleDelete(evt.id)}
-                              >
-                                Delete
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
-                      </div>
-                    </TableCell>
-                  </TableRow>
-                );
-              })
-            )}
-          </TableBody>
-          </Table>
-        </div>
-      </div>
+                      )}
 
-      {/* Fixed pagination footer */}
-      <div className="flex-none flex items-center justify-between border-t bg-muted/20 px-6 py-3 gap-4 flex-wrap">
+                      {/* Edit */}
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => {
+                          setEditingEvent(evt);
+                          setDialogOpen(true);
+                        }}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+
+                      {/* Delete */}
+                      <AlertDialog>
+                        <AlertDialogTrigger asChild>
+                          <Button variant="ghost" size="icon">
+                            <Trash2 className="h-4 w-4 text-destructive" />
+                          </Button>
+                        </AlertDialogTrigger>
+
+                        <AlertDialogContent>
+                          <AlertDialogHeader>
+                            <AlertDialogTitle>
+                              Delete "{evt.name}"?
+                            </AlertDialogTitle>
+
+                            <AlertDialogDescription>
+                              This action cannot be undone.
+                              All associated sponsor data
+                              will be removed.
+                            </AlertDialogDescription>
+                          </AlertDialogHeader>
+
+                          <AlertDialogFooter>
+                            <AlertDialogCancel>
+                              Cancel
+                            </AlertDialogCancel>
+
+                            <AlertDialogAction
+                              onClick={() => handleDelete(evt.id)}
+                            >
+                              Delete
+                            </AlertDialogAction>
+                          </AlertDialogFooter>
+                        </AlertDialogContent>
+                      </AlertDialog>
+                    </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })
+          )}
+        </TableBody>
+      </Table>
+    </div>
+
+    {/* Pagination Footer */}
+    <div className="flex-none flex items-center justify-between gap-4 border-t bg-muted/20 px-6 py-4 flex-wrap">
+
+      <div className="flex items-center gap-2">
         <span className="text-sm text-muted-foreground">
-          Showing{" "}
-          <span className="font-medium text-foreground">{displayStart}</span>
-          {" – "}
-          <span className="font-medium text-foreground">{displayEnd}</span>
-          {" of "}
-          <span className="font-medium text-foreground">{pagination.total}</span>
-          {" event"}
-          {pagination.total !== 1 ? "s" : ""}
+          Rows per page
         </span>
 
-        {totalPages > 1 && (
-          <EventPagination
-            page={pagination.page}
-            totalPages={totalPages}
-            totalItems={pagination.total}
-            itemsPerPage={ITEMS_PER_PAGE}
-            onPageChange={(page) => fetchEvents(page)}
-          />
-        )}
+        <Select
+          value={String(pageSize)}
+          onValueChange={(value) =>
+            handlePageSizeChange(Number(value))
+          }
+        >
+          <SelectTrigger className="h-8 w-[80px]">
+            <SelectValue />
+          </SelectTrigger>
+
+          <SelectContent>
+            {PAGE_SIZE_OPTIONS.map((size) => (
+              <SelectItem
+                key={size}
+                value={String(size)}
+              >
+                {size}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
 
-      {/* Dialogs and Sheets */}
-      <EventFormDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        editingEvent={editingEvent}
-        onSave={handleFormSave}
-      />
-
-      <EventSponsorsSheet
-        event={sheetEvent}
-        onClose={() => setSheetEvent(null)}
-        sponsors={sheetSponsors}
-        logs={sheetLogs}
-        loading={sheetLoading}
-        scrapingEventId={scrapingEventId}
-        onScrape={handleScrape}
-        getEventField={getEventField}
-      />
+      <div className="flex-1 min-w-[200px]">
+        <EventPagination
+          page={pagination.page}
+          totalPages={Math.max(totalPages, 1)}
+          totalItems={pagination.total}
+          itemsPerPage={pageSize}
+          onPageChange={(page) =>
+            fetchEvents(page, pageSize)
+          }
+        />
+      </div>
     </div>
+  </div>
+
+  {/* Dialog */}
+  <EventFormDialog
+    open={dialogOpen}
+    onOpenChange={setDialogOpen}
+    editingEvent={editingEvent}
+    onSave={handleFormSave}
+  />
+
+  {/* Sponsors Sheet */}
+  <EventSponsorsSheet
+    event={sheetEvent}
+    onClose={() => setSheetEvent(null)}
+    sponsors={sheetSponsors}
+    logs={sheetLogs}
+    loading={sheetLoading}
+    scrapingEventId={scrapingEventId}
+    onScrape={handleScrape}
+    getEventField={getEventField}
+  />
+</div>
   );
 }

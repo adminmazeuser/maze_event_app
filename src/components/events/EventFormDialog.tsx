@@ -117,102 +117,112 @@ export function EventFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
-        <DialogHeader>
+      <DialogContent className="w-[95vw] max-w-lg sm:max-w-lg md:max-w-xl lg:max-w-2xl max-h-[90vh] flex flex-col p-0 gap-0">
+        <DialogHeader className="flex-none px-6 pt-6 pb-4 border-b">
           <DialogTitle>
             {editingEvent ? "Edit Event" : "Create Event"}
           </DialogTitle>
         </DialogHeader>
-        <div className="space-y-4 mt-2">
-          <div className="space-y-2">
-            <Label>Name</Label>
-            <Input
-              value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label>Description</Label>
-            <Textarea
-              value={form.description}
-              onChange={(e) =>
-                setForm({ ...form, description: e.target.value })
-              }
-              rows={3}
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-4">
+
+        <div className="flex-1 min-h-0 overflow-y-auto px-6 py-4">
+          <div className="space-y-4">
             <div className="space-y-2">
-              <Label>Start Date</Label>
+              <Label className="font-semibold text-foreground">Name</Label>
               <Input
-                type="date"
-                value={form.startDate}
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label className="font-semibold text-foreground">Description</Label>
+              <Textarea
+                value={form.description}
                 onChange={(e) =>
-                  setForm({ ...form, startDate: e.target.value })
+                  setForm({ ...form, description: e.target.value })
+                }
+                rows={3}
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label className="font-semibold text-foreground">Start Date</Label>
+                <Input
+                  type="date"
+                  value={form.startDate}
+                  onChange={(e) =>
+                    setForm({ ...form, startDate: e.target.value })
+                  }
+                />
+              </div>
+              <div className="space-y-2">
+                <Label className="font-semibold text-foreground">End Date</Label>
+                <Input
+                  type="date"
+                  value={form.endDate}
+                  onChange={(e) =>
+                    setForm({ ...form, endDate: e.target.value })
+                  }
+                />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label className="font-semibold text-foreground">Location</Label>
+              <Input
+                value={form.location}
+                onChange={(e) =>
+                  setForm({ ...form, location: e.target.value })
                 }
               />
             </div>
             <div className="space-y-2">
-              <Label>End Date</Label>
+              <Label className="font-semibold text-foreground">Sponsors Portal Link</Label>
               <Input
-                type="date"
-                value={form.endDate}
-                onChange={(e) => setForm({ ...form, endDate: e.target.value })}
+                value={form.sponsorsPortalLink}
+                onChange={(e) =>
+                  setForm({ ...form, sponsorsPortalLink: e.target.value })
+                }
+                placeholder="https://event.com/sponsors"
               />
             </div>
-          </div>
-          <div className="space-y-2">
-            <Label>Location</Label>
-            <Input
-              value={form.location}
-              onChange={(e) => setForm({ ...form, location: e.target.value })}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label>Sponsors Portal Link</Label>
-            <Input
-              value={form.sponsorsPortalLink}
-              onChange={(e) =>
-                setForm({ ...form, sponsorsPortalLink: e.target.value })
-              }
-              placeholder="https://event.com/sponsors"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label>Status</Label>
-            <select
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-              value={form.status}
-              onChange={(e) => setForm({ ...form, status: e.target.value })}
-            >
-              <option>Active</option>
-              <option>Upcoming</option>
-              <option>Completed</option>
-            </select>
-          </div>
-          <div className="rounded-lg border border-border bg-muted/30 p-4 flex items-center justify-between">
-            <div>
-              <p className="text-sm font-semibold text-foreground">
-                Free Event
-              </p>
-              <p className="text-xs text-muted-foreground mt-1">
-                Toggle off if this is a paid event.
-              </p>
+            <div className="space-y-2">
+              <Label className="font-semibold text-foreground">Status</Label>
+              <select
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+                value={form.status}
+                onChange={(e) => setForm({ ...form, status: e.target.value })}
+              >
+                <option>Active</option>
+                <option>Upcoming</option>
+                <option>Completed</option>
+              </select>
             </div>
-            <button
-              type="button"
-              onClick={() => setForm({ ...form, isFree: !form.isFree })}
-              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors duration-200 ${
-                form.isFree ? "bg-primary" : "bg-gray-300"
-              }`}
-            >
-              <span
-                className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform duration-200 ${
-                  form.isFree ? "translate-x-5" : "translate-x-1"
+            <div className="rounded-lg border border-border bg-muted/30 p-4 flex items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-semibold text-foreground">
+                  Free Event
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Toggle off if this is a paid event.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setForm({ ...form, isFree: !form.isFree })}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                  form.isFree ? "bg-primary" : "bg-gray-300"
                 }`}
-              />
-            </button>
+              >
+                <span
+                  className={`inline-block h-5 w-5 transform rounded-full bg-white transition-transform duration-200 ${
+                    form.isFree ? "translate-x-5" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            </div>
           </div>
+        </div>
+
+        <div className="flex-none px-6 py-4 border-t bg-muted/20">
           <Button onClick={handleSave} className="w-full" disabled={saving}>
             {saving
               ? "Saving..."
