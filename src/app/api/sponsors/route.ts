@@ -35,8 +35,9 @@ interface SponsorOutput {
   website_url: string | null;
   contactEmail: string | null;
   description: string | null;
-  mapped_tier_name: string | null;
+  tier: string | null;
   merged_count: number;
+  changed:boolean;
   created_at: string | null;
   updated_at: string | null;
   events: EventInfo[];
@@ -162,6 +163,7 @@ export async function GET(request: NextRequest) {
             s.logo_url,
             s.website_url,
             s."contactEmail",
+            s.changed,
             s.description,
             s.created_at,
             s.updated_at,
@@ -262,8 +264,9 @@ export async function GET(request: NextRequest) {
               website_url: (row.website_url as string) ?? null,
               contactEmail: (row.contactEmail as string) ?? null,
               description: (row.description as string) ?? null,
-              mapped_tier_name: (row.mapped_tier_name as string) ?? null,
+              tier: (row.mapped_tier_name as string) ?? null,
               merged_count: Number(row.merged_count ?? 0),
+              changed: (row.changed as boolean) ?? false,
               created_at: (row.created_at as string) ?? null,
               updated_at: (row.updated_at as string) ?? null,
               events: eventsByCanonical.get(row.id as number) ?? [],
@@ -461,8 +464,9 @@ export async function GET(request: NextRequest) {
               website_url: (row.website_url as string) ?? null,
               contactEmail: (row.contactEmail as string) ?? null,
               description: (row.description as string) ?? null,
-              mapped_tier_name: (row.mapped_tier_name as string) ?? null,
+              tier: (row.mapped_tier_name as string) ?? null,
               merged_count: Number(row.merged_count ?? 0),
+              changed: (row.changed as boolean) ?? false,
               created_at: (row.created_at as string) ?? null,
               updated_at: (row.updated_at as string) ?? null,
               events: eventsByCanonical.get(row.id as number) ?? [],

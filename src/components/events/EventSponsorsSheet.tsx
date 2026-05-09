@@ -85,10 +85,10 @@ export function EventSponsorsSheet({
   getEventField,
 }: EventSponsorsSheetProps) {
   const isScraping = scrapingEventId === event?.id;
-
+console.log("======================>",sponsors)
   return (
     <Sheet open={!!event} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className="sm:max-w-lg overflow-y-auto">
+      <SheetContent className={cn("sm:max-w-lg overflow-y-auto")}>
         <SheetHeader>
           <SheetTitle>{event?.name} - Sponsors</SheetTitle>
         </SheetHeader>
@@ -124,7 +124,7 @@ export function EventSponsorsSheet({
             </div>
           ) : (
             <>
-              {event && getEventField(event, "sponsorsPortalLink") && (
+              {/* {event && getEventField(event, "sponsorsPortalLink") && (
                 <div className="flex justify-end mb-2">
                   <Button
                     size="sm"
@@ -145,7 +145,7 @@ export function EventSponsorsSheet({
                     )}
                   </Button>
                 </div>
-              )}
+              )} */}
               {sponsors.map((sp) => (
                 <div
                   key={sp.id}
@@ -205,7 +205,7 @@ export function EventSponsorsSheet({
               ))}
 
               {/* Scrape History */}
-              {logs.length > 0 && (
+              {/* {logs.length > 0 && (
                 <div className="mt-6 pt-4 border-t">
                   <div className="flex items-center gap-2 mb-3">
                     <History className="h-4 w-4 text-muted-foreground" />
@@ -242,7 +242,7 @@ export function EventSponsorsSheet({
                     ))}
                   </div>
                 </div>
-              )}
+              )} */}
             </>
           )}
         </div>

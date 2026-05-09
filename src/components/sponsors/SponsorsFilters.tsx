@@ -1,9 +1,10 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { X } from "lucide-react";
 
 interface EventOption {
@@ -11,8 +12,23 @@ interface EventOption {
   name: string;
 }
 
+export interface FilterItemConfig {
+  label?: string;
+  placeholder?: string;
+  className?: string;
+  hidden?: boolean;
+}
+
+export interface SponsorsFiltersItems {
+  search?: FilterItemConfig;
+  sponsor?: FilterItemConfig;
+  event?: FilterItemConfig;
+  tier?: FilterItemConfig;
+  changed?: FilterItemConfig;
+}
+
 interface SponsorsFiltersProps {
-  // Required
+  // Data
   searchQuery: string;
   onSearchChange: (v: string) => void;
   sponsorOptions?: string[];
@@ -21,19 +37,32 @@ interface SponsorsFiltersProps {
   onLoadMoreSponsors?: () => void;
   sponsorsHasMore?: boolean;
   sponsorsLoadingMore?: boolean;
-  showSponsorSelect?: boolean;
-  showSearch?: boolean;
   filterEvent: string;
   onEventChange: (v: string) => void;
   events: EventOption[];
   filterTier: string;
   onTierChange: (v: string) => void;
   uniqueTiers: string[];
-  // Optional (admin-only)
   filterChanged?: string;
   onChangedChange?: (v: string) => void;
-  // Layout variant
+  // Layout & per-item config
   layout?: "horizontal" | "grouped-panel";
+  items?: SponsorsFiltersItems;
+}
+
+const DEFAULTS: Record<keyof SponsorsFiltersItems, FilterItemConfig> = {
+  search: { label: "Search", placeholder: "Search sponsor name..." },
+  sponsor: { label: "Select Sponsors", placeholder: "All Sponsors" },
+  event: { label: "Event", placeholder: "All Events" },
+  tier: { label: "Tier", placeholder: "All Tiers" },
+  changed: { label: "Status", placeholder: "All Status" },
+};
+
+function resolveItem(
+  items: SponsorsFiltersItems | undefined,
+  key: keyof SponsorsFiltersItems,
+): FilterItemConfig {
+  return { ...DEFAULTS[key], ...(items?.[key] ?? {}) };
 }
 
 export function SponsorsFilters({
@@ -45,8 +74,6 @@ export function SponsorsFilters({
   onLoadMoreSponsors,
   sponsorsHasMore,
   sponsorsLoadingMore,
-  showSponsorSelect = true,
-  showSearch = true,
   filterEvent,
   onEventChange,
   events,
@@ -56,34 +83,68 @@ export function SponsorsFilters({
   filterChanged,
   onChangedChange,
   layout = "horizontal",
+  items,
 }: SponsorsFiltersProps) {
   const [sponsorsOpen, setSponsorsOpen] = useState(false);
+  const sponsorDropdownRef = useRef<HTMLDivElement>(null);
 
+  const search = resolveItem(items, "search");
+  const sponsor = resolveItem(items, "sponsor");
+  const event = resolveItem(items, "event");
+  const tier = resolveItem(items, "tier");
+  const changed = resolveItem(items, "changed");
+
+  useEffect(() => {
+    if (!sponsorsOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        sponsorDropdownRef.current &&
+        !sponsorDropdownRef.current.contains(e.target as Node)
+      ) {
+        setSponsorsOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () =>
+      document.removeEventListener("mousedown", handleClickOutside);
+  }, [sponsorsOpen]);
+
+  // Selected items first (so they're always visible when the panel opens),
+  // then the rest. Both groups respect the inline search query.
   const filteredSponsorOptions = useMemo(() => {
     const opts = sponsorOptions ?? [];
+    const selected = selectedSponsors ?? [];
+    const selectedSet = new Set(selected);
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return opts;
-    return opts.filter((name) => name.toLowerCase().includes(q));
-  }, [sponsorOptions, searchQuery]);
+    const matches = (name: string) => !q || name.toLowerCase().includes(q);
+
+    const selectedFiltered = selected.filter(matches);
+    const othersFiltered = opts.filter(
+      (name) => !selectedSet.has(name) && matches(name),
+    );
+    return [...selectedFiltered, ...othersFiltered];
+  }, [sponsorOptions, searchQuery, selectedSponsors]);
 
   if (layout === "grouped-panel") {
     return (
       <div className="flex flex-wrap items-end gap-4">
-        {showSponsorSelect ? (
+        {!sponsor.hidden ? (
           <div className="w-full max-w-[420px] min-w-[240px]">
             <label className="text-sm font-medium text-muted-foreground block mb-1">
-              Select Sponsors
+              {sponsor.label}
             </label>
             {sponsorOptions && selectedSponsors && onSelectedSponsorsChange ? (
-              <div className="relative">
+              <div className="relative" ref={sponsorDropdownRef}>
                 <Button
                   type="button"
                   variant="outline"
-                  className="w-full justify-between gap-2"
+                  className={cn("w-full justify-between gap-2", sponsor.className)}
                   onClick={() => setSponsorsOpen((v) => !v)}
                 >
                   {selectedSponsors.length === 0 ? (
-                    <span className="text-muted-foreground">All Sponsors</span>
+                    <span className="text-muted-foreground">
+                      {sponsor.placeholder}
+                    </span>
                   ) : (
                     <span className="flex flex-wrap items-center gap-1.5 min-w-0">
                       {selectedSponsors.slice(0, 3).map((name) => (
@@ -193,34 +254,38 @@ export function SponsorsFilters({
                   </div>
                 )}
               </div>
-            ) : (
+            ) : !event.hidden ? (
               <select
-                className={`w-full rounded-md border border-input bg-background px-3 py-2 text-sm ${
-                  filterEvent === "all" ? "text-gray-500" : "text-foreground"
-                }`}
+                className={cn(
+                  "w-full rounded-md border border-input bg-background px-3 py-2 text-sm",
+                  filterEvent === "all" ? "text-gray-500" : "text-foreground",
+                  sponsor.className,
+                  event.className,
+                )}
                 value={filterEvent}
                 onChange={(e) => onEventChange(e.target.value)}
               >
-                <option value="all">All Events</option>
+                <option value="all">{sponsor.placeholder}</option>
                 {events.map((evt) => (
                   <option key={String(evt.id)} value={String(evt.id)}>
                     {evt.name}
                   </option>
                 ))}
               </select>
-            )}
+            ) : null}
           </div>
         ) : null}
 
-        {showSearch ? (
+        {!search.hidden ? (
           <div className="flex-1 min-w-[200px]">
             <label className="text-sm font-medium text-muted-foreground block mb-1">
-              Search
+              {search.label}
             </label>
             <Input
-              placeholder="Search sponsor name..."
+              placeholder={search.placeholder}
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
+              className={search.className}
             />
           </div>
         ) : null}
@@ -230,43 +295,58 @@ export function SponsorsFilters({
 
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <Input
-        placeholder="Search sponsor name..."
-        value={searchQuery}
-        onChange={(e) => onSearchChange(e.target.value)}
-        className="w-56"
-      />
-      <select
-        className="rounded-md border border-input bg-background px-3 py-2 text-sm"
-        value={filterEvent}
-        onChange={(e) => onEventChange(e.target.value)}
-      >
-        <option value="all">All Events</option>
-        {events.map((evt) => (
-          <option key={String(evt.id)} value={String(evt.id)}>
-            {evt.name}
-          </option>
-        ))}
-      </select>
-      <select
-        className="rounded-md border border-input bg-background px-3 py-2 text-sm"
-        value={filterTier}
-        onChange={(e) => onTierChange(e.target.value)}
-      >
-        <option value="all">All Tiers</option>
-        {uniqueTiers.map((tier) => (
-          <option key={tier} value={tier}>
-            {tier}
-          </option>
-        ))}
-      </select>
-      {filterChanged !== undefined && onChangedChange && (
+      {!search.hidden && (
+        <Input
+          placeholder={search.placeholder}
+          value={searchQuery}
+          onChange={(e) => onSearchChange(e.target.value)}
+          className={cn("w-56", search.className)}
+        />
+      )}
+      {!event.hidden && (
         <select
-          className="rounded-md border border-input bg-background px-3 py-2 text-sm"
+          className={cn(
+            "rounded-md border border-input bg-background px-3 py-2 text-sm",
+            event.className,
+          )}
+          value={filterEvent}
+          onChange={(e) => onEventChange(e.target.value)}
+        >
+          <option value="all">{event.placeholder}</option>
+          {events.map((evt) => (
+            <option key={String(evt.id)} value={String(evt.id)}>
+              {evt.name}
+            </option>
+          ))}
+        </select>
+      )}
+      {!tier.hidden && (
+        <select
+          className={cn(
+            "rounded-md border border-input bg-background px-3 py-2 text-sm",
+            tier.className,
+          )}
+          value={filterTier}
+          onChange={(e) => onTierChange(e.target.value)}
+        >
+          <option value="all">{tier.placeholder}</option>
+          {uniqueTiers.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+      )}
+      {filterChanged !== undefined && onChangedChange && !changed.hidden && (
+        <select
+          className={cn(
+            "rounded-md border border-input bg-background px-3 py-2 text-sm",
+            changed.className,
+          )}
           value={filterChanged}
           onChange={(e) => onChangedChange(e.target.value)}
         >
-          <option value="all">All Status</option>
+          <option value="all">{changed.placeholder}</option>
           <option value="changed">Changed Only</option>
           <option value="unchanged">Unchanged Only</option>
         </select>

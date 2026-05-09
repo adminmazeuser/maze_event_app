@@ -125,6 +125,14 @@ export function AdminSponsorsView() {
   const [filterTier, setFilterTier] = useState("all");
   const [filterChanged, setFilterChanged] = useState("all");
 
+  // Sponsor multi-select dropdown (paginated, infinite-scroll)
+  const [selectedSponsors, setSelectedSponsors] = useState<string[]>([]);
+  const [sponsorOptions, setSponsorOptions] = useState<string[]>([]);
+  const [sponsorsOptionsPage, setSponsorsOptionsPage] = useState(1);
+  const [sponsorsOptionsHasMore, setSponsorsOptionsHasMore] = useState(true);
+  const [sponsorsOptionsLoadingMore, setSponsorsOptionsLoadingMore] =
+    useState(false);
+
   // Load events for dropdown (once on mount)
   useEffect(() => {
     const loadEvents = async () => {
@@ -207,13 +215,60 @@ export function AdminSponsorsView() {
     loadSponsors(1);
   }, [loadSponsors, filterEvent, filterTier, filterChanged, pageSize]);
 
-  // Client-side search filter
+  // Paginated loader for the multi-select dropdown options
+  const loadMoreSponsorOptions = useCallback(async () => {
+    if (sponsorsOptionsLoadingMore || !sponsorsOptionsHasMore) return;
+    setSponsorsOptionsLoadingMore(true);
+    try {
+      const query = new URLSearchParams();
+      query.set("page", String(sponsorsOptionsPage));
+      query.set("limit", "50");
+      const res = await fetchWithAuth(`/api/sponsors?${query.toString()}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const rows: Sponsor[] = data.data || [];
+      const nextNames = rows
+        .map((r) => String(r.name || "").trim())
+        .filter(Boolean);
+
+      setSponsorOptions((prev) => {
+        const set = new Set(prev);
+        nextNames.forEach((n) => set.add(n));
+        return Array.from(set).sort((a, b) => a.localeCompare(b));
+      });
+
+      const totalPages: number = data.pagination?.totalPages ?? 0;
+      const nextPage = sponsorsOptionsPage + 1;
+      setSponsorsOptionsPage(nextPage);
+      setSponsorsOptionsHasMore(
+        totalPages > 0 ? nextPage <= totalPages : rows.length > 0,
+      );
+    } catch (error) {
+      console.error("Failed to load sponsor options:", error);
+    } finally {
+      setSponsorsOptionsLoadingMore(false);
+    }
+  }, [sponsorsOptionsHasMore, sponsorsOptionsLoadingMore, sponsorsOptionsPage]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadMoreSponsorOptions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Client-side filter: search + selected sponsor names
   const filteredSponsors = useMemo(() => {
-    if (!searchQuery) return sponsors;
-    return sponsors.filter((sp) =>
-      sp.name.toLowerCase().includes(searchQuery.toLowerCase()),
-    );
-  }, [sponsors, searchQuery]);
+    let result = sponsors;
+    if (selectedSponsors.length > 0) {
+      const set = new Set(selectedSponsors.map((n) => n.toLowerCase()));
+      result = result.filter((sp) => set.has(sp.name.toLowerCase()));
+    }
+    if (searchQuery) {
+      const q = searchQuery.toLowerCase();
+      result = result.filter((sp) => sp.name.toLowerCase().includes(q));
+    }
+    return result;
+  }, [sponsors, searchQuery, selectedSponsors]);
 
   // Unique tiers for dropdown
   const uniqueTiers = useMemo(() => {
@@ -510,6 +565,12 @@ export function AdminSponsorsView() {
         <SponsorsFilters
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
+          sponsorOptions={sponsorOptions}
+          selectedSponsors={selectedSponsors}
+          onSelectedSponsorsChange={setSelectedSponsors}
+          onLoadMoreSponsors={loadMoreSponsorOptions}
+          sponsorsHasMore={sponsorsOptionsHasMore}
+          sponsorsLoadingMore={sponsorsOptionsLoadingMore}
           filterEvent={filterEvent}
           onEventChange={setFilterEvent}
           events={events}
@@ -519,7 +580,6 @@ export function AdminSponsorsView() {
           filterChanged={filterChanged}
           onChangedChange={setFilterChanged}
           layout={view === "table" ? "horizontal" : "grouped-panel"}
-          showSearch ={false}
         />
       </div>
 

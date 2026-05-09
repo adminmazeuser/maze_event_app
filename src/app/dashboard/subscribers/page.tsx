@@ -127,8 +127,8 @@ export default function SubscribersPage() {
       </div>
 
       {/* Subscribers Table */}
-      <Card className="flex-1 min-h-0 overflow-hidden">
-        <CardHeader>
+      <Card className="flex-1 min-h-0 overflow-hidden flex flex-col">
+        <CardHeader className="flex-none">
           <CardTitle>All Subscribers</CardTitle>
           <div className="mt-4 flex justify-end">
             <Input
@@ -139,14 +139,14 @@ export default function SubscribersPage() {
             />
           </div>
         </CardHeader>
-        <CardContent className="flex-1 min-h-0 overflow-hidden">
+        <CardContent className="flex-1 min-h-0 overflow-hidden p-0">
           <div className="h-full min-h-0 overflow-x-auto overflow-y-auto">
-            <Table>
-              <TableHeader>
+            <Table containerClassName="overflow-visible">
+              <TableHeader className="sticky top-0 z-20 bg-background border-b">
                 <TableRow>
                   <TableHead>Name</TableHead>
                   <TableHead>Email</TableHead>
-                  <TableHead>Plan</TableHead>
+                  {/* <TableHead>Plan</TableHead> */}
                   <TableHead>Events Access</TableHead>
                   <TableHead>Joined</TableHead>
                   <TableHead>Status</TableHead>
@@ -174,7 +174,7 @@ export default function SubscribersPage() {
                       <TableCell className="text-muted-foreground">
                         {subscriber.email}
                       </TableCell>
-                      <TableCell>
+                      {/* <TableCell>
                         <Badge
                           variant={
                             subscriber.plan === "Enterprise"
@@ -186,7 +186,7 @@ export default function SubscribersPage() {
                         >
                           {subscriber.plan}
                         </Badge>
-                      </TableCell>
+                      </TableCell> */}
                       <TableCell>{subscriber.eventsAccess} events</TableCell>
                       <TableCell>{subscriber.joined}</TableCell>
                       <TableCell>

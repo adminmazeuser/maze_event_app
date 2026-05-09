@@ -86,7 +86,7 @@ export function EventsTable({
     <div className="h-full min-h-0 flex flex-col">
       <div className="rounded-lg border overflow-hidden flex-1 min-h-0">
         <div className="overflow-x-auto overflow-y-auto min-h-0">
-          <Table>
+          <Table containerClassName="overflow-visible">
             <TableHeader className="sticky top-0 z-20 bg-background border-b">
               <TableRow>
                 <TableHead className="text-left font-semibold text-foreground w-10"></TableHead>

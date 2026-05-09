@@ -59,16 +59,15 @@ const EXTRACTION_PROMPT = `Extract all sponsor/partner information from the foll
 URL: {URL}
 
 IMPORTANT INSTRUCTIONS:
-- You are an automated system with NO human in the loop. Do NOT ask questions or wait for confirmation — just execute.
-- Do NOT use subagents. Do all work yourself directly.
-- Use vm_browser tools. Start by extracting the text content of the page. Then iterate based on what you find — no need to navigate, the URL already points to the sponsors page.
-- Follow any redirects automatically. If the URL redirects, follow it.
-- Do NOT retry excessively. If the page fails to load after 2 attempts, stop and return an empty array. Fail fast — do not keep trying different approaches if the page is not accessible.
-- Extract ALL sponsors/partners visible on the page.
-- If tiers are not explicitly labeled, try to infer from section headings or visual hierarchy.
-- Once you have the data, call the return_sponsors tool to return the structured results.
-- If no sponsors are found or the page cannot be loaded, call the return_sponsors tool with an empty array.`;
 
+- You are an automated system with NO human in the loop. Do NOT ask questions or wait for confirmation.
+- The provided URL already points directly to the sponsors/partners page, so avoid unnecessary navigation unless required for extraction.
+- Always start with the tools available to you. If extraction is incomplete or blocked, fall back to Jina AI:https://r.jina.ai/<url>
+-- Do NOT retry excessively. If the page fails to load after 4 attempts, stop and return an empty array. Fail fast — do not keep trying different approaches if the page is not accessible.
+- Continue extracting even if content is partial or imperfect. Prefer partial extraction over empty results.
+- When sponsors are identified, also inspect nearby links, logos, and surrounding structure to resolve official sponsor URLs whenever possible.
+- Once extraction is complete, call the return_sponsors tool with the structured results.
+- If no sponsors are found or the page cannot be loaded, call the return_sponsors tool with an empty array.`;
 /**
  * Helper: format a value for SQL
  */

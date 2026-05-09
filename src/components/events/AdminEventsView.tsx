@@ -387,7 +387,7 @@ export function AdminEventsView() {
 
     {/* Scrollable Table */}
     <div className="flex-1 min-h-0 overflow-y-auto">
-      <Table>
+      <Table containerClassName="overflow-visible">
 
         {/* Sticky Header */}
         <TableHeader className="sticky top-0 z-20 bg-background border-b">

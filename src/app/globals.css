@@ -99,7 +99,6 @@
 
   body {
     @apply bg-background text-foreground;
-    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   }
 
   input,

@@ -279,7 +279,7 @@ export function SubscriberEventsView() {
       <div className="rounded-lg border overflow-hidden bg-card">
         <div className="max-h-[50vh] min-h-[20vh] overflow-y-auto">
           <div className="overflow-x-auto min-w-full">
-            <Table className="min-w-full table-fixed">
+            <Table className="min-w-full table-fixed" containerClassName="overflow-visible">
               <TableHeader className="sticky top-0 z-20 bg-background border-b">
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="font-semibold text-foreground">
