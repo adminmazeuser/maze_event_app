@@ -84,11 +84,6 @@ interface Sponsor {
   events?: SponsorEvent[];
 }
 
-interface EventOption {
-  id: string | number;
-  name: string;
-}
-
 interface PaginationData {
   page: number;
   total: number;
@@ -105,7 +100,6 @@ const tierColors: Record<string, string> = {
 
 export function AdminSponsorsView() {
   // Data
-  const [events, setEvents] = useState<EventOption[]>([]);
   const [sponsors, setSponsors] = useState<Sponsor[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -121,7 +115,7 @@ export function AdminSponsorsView() {
   // View & filters
   const [view, setView] = useState<"grouped" | "table">("grouped");
   const [searchQuery, setSearchQuery] = useState("");
-  const [filterEvent, setFilterEvent] = useState("all");
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
   const [filterTier, setFilterTier] = useState("all");
   const [filterChanged, setFilterChanged] = useState("all");
 
@@ -132,30 +126,25 @@ export function AdminSponsorsView() {
   const [sponsorsOptionsHasMore, setSponsorsOptionsHasMore] = useState(true);
   const [sponsorsOptionsLoadingMore, setSponsorsOptionsLoadingMore] =
     useState(false);
+  const [sponsorDropdownSearch, setSponsorDropdownSearch] = useState("");
+  const [debouncedSponsorDropdownSearch, setDebouncedSponsorDropdownSearch] =
+    useState("");
 
-  // Load events for dropdown (once on mount)
+  // Debounce the page-level search input so we don't fire the API on every keystroke.
   useEffect(() => {
-    const loadEvents = async () => {
-      try {
-        const res = await fetchWithAuth("/api/events?limit=100");
-        if (res.ok) {
-          const data = await res.json();
-          const raw: EventOption[] = data.data || [];
-          const seen = new Set<string>();
-          const deduped = raw.filter((e) => {
-            const key = String(e.id);
-            if (seen.has(key)) return false;
-            seen.add(key);
-            return true;
-          });
-          setEvents(deduped);
-        }
-      } catch (error) {
-        console.error("Failed to load events:", error);
-      }
-    };
-    loadEvents();
-  }, []);
+    const timer = setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // Debounce the in-dropdown search input.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSponsorDropdownSearch(sponsorDropdownSearch.trim());
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [sponsorDropdownSearch]);
 
   // Load sponsors with server-side pagination + filters
   const loadSponsors = useCallback(
@@ -166,9 +155,6 @@ export function AdminSponsorsView() {
         params.append("limit", String(pageSize));
         params.append("page", String(currentPage));
 
-        if (filterEvent !== "all") {
-          params.append("event_id", filterEvent);
-        }
         if (filterTier !== "all") {
           params.append("tier", filterTier);
         }
@@ -176,6 +162,12 @@ export function AdminSponsorsView() {
           params.append("changed", "true");
         } else if (filterChanged === "unchanged") {
           params.append("changed", "false");
+        }
+        if (debouncedSearchQuery) {
+          params.append("name", debouncedSearchQuery);
+        }
+        if (selectedSponsors.length > 0) {
+          params.append("names", selectedSponsors.join(","));
         }
 
         const url = `/api/sponsors?${params.toString()}`;
@@ -206,55 +198,90 @@ export function AdminSponsorsView() {
         setLoading(false);
       }
     },
-    [filterEvent, filterTier, filterChanged, pageSize],
+    [filterTier, filterChanged, pageSize, debouncedSearchQuery, selectedSponsors],
   );
 
   // Load on mount and reload when filters change
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     loadSponsors(1);
-  }, [loadSponsors, filterEvent, filterTier, filterChanged, pageSize]);
+  }, [
+    loadSponsors,
+    filterTier,
+    filterChanged,
+    pageSize,
+    debouncedSearchQuery,
+    selectedSponsors,
+  ]);
 
-  // Paginated loader for the multi-select dropdown options
-  const loadMoreSponsorOptions = useCallback(async () => {
-    if (sponsorsOptionsLoadingMore || !sponsorsOptionsHasMore) return;
-    setSponsorsOptionsLoadingMore(true);
-    try {
-      const query = new URLSearchParams();
-      query.set("page", String(sponsorsOptionsPage));
-      query.set("limit", "50");
-      const res = await fetchWithAuth(`/api/sponsors?${query.toString()}`);
-      if (!res.ok) return;
-      const data = await res.json();
-      const rows: Sponsor[] = data.data || [];
-      const nextNames = rows
-        .map((r) => String(r.name || "").trim())
-        .filter(Boolean);
+  // Paginated loader for the multi-select dropdown options.
+  // `reset` = true clears existing options and starts from page 1 (used when
+  // the dropdown's search input changes).
+  const loadMoreSponsorOptions = useCallback(
+    async (reset = false) => {
+      if (!reset && (sponsorsOptionsLoadingMore || !sponsorsOptionsHasMore))
+        return;
+      setSponsorsOptionsLoadingMore(true);
+      try {
+        const pageToFetch = reset ? 1 : sponsorsOptionsPage;
+        const query = new URLSearchParams();
+        query.set("page", String(pageToFetch));
+        query.set("limit", "50");
+        if (debouncedSponsorDropdownSearch) {
+          query.set("name", debouncedSponsorDropdownSearch);
+        }
+        const res = await fetchWithAuth(`/api/sponsors?${query.toString()}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const rows: Sponsor[] = data.data || [];
+        const nextNames = rows
+          .map((r) => String(r.name || "").trim())
+          .filter(Boolean);
 
-      setSponsorOptions((prev) => {
-        const set = new Set(prev);
-        nextNames.forEach((n) => set.add(n));
-        return Array.from(set).sort((a, b) => a.localeCompare(b));
-      });
+        setSponsorOptions((prev) => {
+          const base = reset ? [] : prev;
+          const set = new Set(base);
+          nextNames.forEach((n) => set.add(n));
+          return Array.from(set).sort((a, b) => a.localeCompare(b));
+        });
 
-      const totalPages: number = data.pagination?.totalPages ?? 0;
-      const nextPage = sponsorsOptionsPage + 1;
-      setSponsorsOptionsPage(nextPage);
-      setSponsorsOptionsHasMore(
-        totalPages > 0 ? nextPage <= totalPages : rows.length > 0,
-      );
-    } catch (error) {
-      console.error("Failed to load sponsor options:", error);
-    } finally {
-      setSponsorsOptionsLoadingMore(false);
-    }
-  }, [sponsorsOptionsHasMore, sponsorsOptionsLoadingMore, sponsorsOptionsPage]);
+        const totalPages: number = data.pagination?.totalPages ?? 0;
+        const nextPage = pageToFetch + 1;
+        setSponsorsOptionsPage(nextPage);
+        setSponsorsOptionsHasMore(
+          totalPages > 0 ? nextPage <= totalPages : rows.length > 0,
+        );
+      } catch (error) {
+        console.error("Failed to load sponsor options:", error);
+      } finally {
+        setSponsorsOptionsLoadingMore(false);
+      }
+    },
+    [
+      sponsorsOptionsHasMore,
+      sponsorsOptionsLoadingMore,
+      sponsorsOptionsPage,
+      debouncedSponsorDropdownSearch,
+    ],
+  );
 
+  // Reset and re-fetch dropdown options whenever the in-dropdown search changes.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    loadMoreSponsorOptions();
+    setSponsorsOptionsPage(1);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSponsorsOptionsHasMore(true);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    loadMoreSponsorOptions(true);
+    // We intentionally depend only on the debounced query — loadMoreSponsorOptions
+    // is recreated on every state tick and would loop if included.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [debouncedSponsorDropdownSearch]);
+
+  // Lazy-load the dropdown options on first open instead of on mount.
+  const handleSponsorDropdownOpen = useCallback(() => {
+    if (sponsorOptions.length === 0) loadMoreSponsorOptions();
+  }, [sponsorOptions.length, loadMoreSponsorOptions]);
 
   // Client-side filter: search + selected sponsor names
   const filteredSponsors = useMemo(() => {
@@ -568,12 +595,12 @@ export function AdminSponsorsView() {
           sponsorOptions={sponsorOptions}
           selectedSponsors={selectedSponsors}
           onSelectedSponsorsChange={setSelectedSponsors}
-          onLoadMoreSponsors={loadMoreSponsorOptions}
+          onLoadMoreSponsors={() => loadMoreSponsorOptions(false)}
           sponsorsHasMore={sponsorsOptionsHasMore}
           sponsorsLoadingMore={sponsorsOptionsLoadingMore}
-          filterEvent={filterEvent}
-          onEventChange={setFilterEvent}
-          events={events}
+          onSponsorDropdownOpen={handleSponsorDropdownOpen}
+          sponsorDropdownSearch={sponsorDropdownSearch}
+          onSponsorDropdownSearchChange={setSponsorDropdownSearch}
           filterTier={filterTier}
           onTierChange={setFilterTier}
           uniqueTiers={uniqueTiers}
@@ -616,10 +643,7 @@ export function AdminSponsorsView() {
                       : [
                           {
                             event_id: sponsor.event_id,
-                            event_name:
-                              events.find(
-                                (e) => String(e.id) === String(sponsor.event_id),
-                              )?.name || `Event #${sponsor.event_id}`,
+                            event_name: `Event #${sponsor.event_id}`,
                             via_alias_name: null,
                           },
                         ];

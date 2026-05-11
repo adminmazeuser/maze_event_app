@@ -34,19 +34,50 @@ interface SponsorRow {
  */
 export async function POST(request: NextRequest) {
   try {
+    console.log("\n============= SPONSOR MERGE API =============");
+
+    /**
+     * ============================================================
+     * STEP 1: AUTHENTICATION
+     * ============================================================
+     */
+
+    console.log("[STEP 1] Checking authentication token...");
+
     const token = await getToken();
+
     if (!token) {
+      console.log("[AUTH FAILED] No token found");
+
       return NextResponse.json(
         { error: "Authentication required" },
         { status: 401 },
       );
     }
 
+    console.log("[AUTH SUCCESS] Token verified");
+
+    /**
+     * ============================================================
+     * STEP 2: REQUEST BODY
+     * ============================================================
+     */
+
+    console.log("[STEP 2] Parsing request body...");
+
     const body = await request.json();
+
+    console.log("[REQUEST BODY]", body);
+
     const sourceId = body?.source_id ?? body?.received_sponsor_id;
     const targetId = body?.target_id ?? body?.mapped_sponsor_id;
 
+    console.log("[SOURCE ID]", sourceId);
+    console.log("[TARGET ID]", targetId);
+
     if (!sourceId || !targetId) {
+      console.log("[VALIDATION FAILED] Missing source_id or target_id");
+
       return NextResponse.json(
         { error: "source_id and target_id are required" },
         { status: 400 },
@@ -54,52 +85,123 @@ export async function POST(request: NextRequest) {
     }
 
     if (Number(sourceId) === Number(targetId)) {
+      console.log("[VALIDATION FAILED] Source and target are same");
+
       return NextResponse.json(
         { error: "source_id and target_id must be different" },
         { status: 409 },
       );
     }
 
+    /**
+     * ============================================================
+     * STEP 3: TABLE CONFIG
+     * ============================================================
+     */
+
     const schema = MAPPINGS_TABLE?.schema_name || "main";
     const table = MAPPINGS_TABLE?.table_name || "sponsor_mappings";
 
+    console.log("[SCHEMA]", schema);
+    console.log("[TABLE]", table);
+
+    /**
+     * ============================================================
+     * STEP 4: CHECK TABLE EXISTS
+     * ============================================================
+     */
+
+    console.log("[STEP 4] Checking mapping table exists...");
+
     const exists = await tableExists(token, schema, table);
+
+    console.log("[TABLE EXISTS]", exists);
+
     if (!exists) {
+      console.log("[TABLE MISSING] Creating table...");
+
       const tableDef = TABLES.find((t) => t.table_name === table);
-      if (tableDef) await createTable(token, tableDef);
+
+      if (tableDef) {
+        await createTable(token, tableDef);
+        console.log("[TABLE CREATED SUCCESSFULLY]");
+      }
     }
+
+    /**
+     * ============================================================
+     * STEP 5: INITIALIZE CLIENT
+     * ============================================================
+     */
+
+    console.log("[STEP 5] Initializing Kaman client...");
 
     const kaman = getKamanClient(token);
 
+    console.log("[KAMAN CLIENT READY]");
+
+    /**
+     * ============================================================
+     * STEP 6: FETCH SPONSORS
+     * ============================================================
+     */
+
+    console.log("[STEP 6] Fetching sponsor details...");
+
+    const sponsorsSQL = `
+      SELECT id, name, event_id
+      FROM "${schema}"."sponsors"
+      WHERE id IN (${Number(sourceId)}, ${Number(targetId)})
+    `;
+
+    console.log("[SPONSOR QUERY]", sponsorsSQL);
+
     const sponsorsCheck = await kaman.kdl.executeSQL(
-      `SELECT id, name, event_id
-       FROM "${schema}"."sponsors"
-       WHERE id IN (${Number(sourceId)}, ${Number(targetId)})`,
+      sponsorsSQL,
       KDL_LAKEHOUSE,
     );
 
     const foundSponsors =
       (sponsorsCheck.data || []) as unknown as SponsorRow[];
 
+    console.log("[FOUND SPONSORS]", foundSponsors);
+
     const sourceSponsor = foundSponsors.find(
       (s) => Number(s.id) === Number(sourceId),
     );
+
     const targetSponsor = foundSponsors.find(
       (s) => Number(s.id) === Number(targetId),
     );
 
+    console.log("[SOURCE SPONSOR]", sourceSponsor);
+    console.log("[TARGET SPONSOR]", targetSponsor);
+
     if (!sourceSponsor) {
+      console.log("[SOURCE NOT FOUND]", sourceId);
+
       return NextResponse.json(
         { error: `Source sponsor with id ${sourceId} not found` },
         { status: 404 },
       );
     }
+
     if (!targetSponsor) {
+      console.log("[TARGET NOT FOUND]", targetId);
+
       return NextResponse.json(
         { error: `Target sponsor with id ${targetId} not found` },
         { status: 404 },
       );
     }
+
+    /**
+     * ============================================================
+     * STEP 7: CHECK DUPLICATE MAPPING
+     * ============================================================
+     */
+
+    console.log("[STEP 7] Checking duplicate mappings...");
 
     const exactDup = await kaman.kdl.query({
       lakeName: KDL_LAKEHOUSE,
@@ -109,12 +211,24 @@ export async function POST(request: NextRequest) {
               AND mapped_sponsor_id = ${Number(targetId)}`,
     });
 
+    console.log("[DUPLICATE CHECK RESULT]", exactDup.data);
+
     if (exactDup.data && exactDup.data.length > 0) {
+      console.log("[DUPLICATE FOUND] Sponsors already merged");
+
       return NextResponse.json(
         { error: "These sponsors are already merged" },
         { status: 409 },
       );
     }
+
+    /**
+     * ============================================================
+     * STEP 8: GENERATE NEXT ID
+     * ============================================================
+     */
+
+    console.log("[STEP 8] Generating next mapping ID...");
 
     const lastRow = await getLastInsertedRow(
       token,
@@ -122,10 +236,27 @@ export async function POST(request: NextRequest) {
       table,
       schema,
     );
+
+    console.log("[LAST ROW]", lastRow);
+
     const lastIdRaw = (lastRow as Record<string, unknown>)?.id;
+
     const lastId =
-      typeof lastIdRaw === "number" ? lastIdRaw : Number(lastIdRaw || 0);
+      typeof lastIdRaw === "number"
+        ? lastIdRaw
+        : Number(lastIdRaw || 0);
+
     const nextId = Number.isFinite(lastId) ? lastId + 1 : 1;
+
+    console.log("[NEXT ID]", nextId);
+
+    /**
+     * ============================================================
+     * STEP 9: CREATE NEW MAPPING
+     * ============================================================
+     */
+
+    console.log("[STEP 9] Preparing mapping payload...");
 
     const now = new Date().toISOString();
 
@@ -139,7 +270,27 @@ export async function POST(request: NextRequest) {
       updated_at: now,
     };
 
+    console.log("[NEW MAPPING]", newMapping);
+
+    /**
+     * ============================================================
+     * STEP 10: INSERT MAPPING
+     * ============================================================
+     */
+
+    console.log("[STEP 10] Inserting mapping into DB...");
+
     await insertIntoKDL(token, table, [newMapping]);
+
+    console.log("[MAPPING INSERTED SUCCESSFULLY]");
+
+    /**
+     * ============================================================
+     * STEP 11: UPDATE TARGET SPONSOR
+     * ============================================================
+     */
+
+    console.log("[STEP 11] Updating sponsor record...");
 
     await updateInKDL(
       token,
@@ -151,6 +302,16 @@ export async function POST(request: NextRequest) {
       `id = ${Number(targetId)}`,
     );
 
+    console.log("[SPONSOR UPDATED SUCCESSFULLY]");
+
+    /**
+     * ============================================================
+     * STEP 12: SUCCESS RESPONSE
+     * ============================================================
+     */
+
+    console.log("[SUCCESS] Sponsors merged successfully");
+
     return NextResponse.json(
       {
         success: true,
@@ -160,7 +321,8 @@ export async function POST(request: NextRequest) {
       { status: 200 },
     );
   } catch (error) {
-    console.error("[Sponsors Merge POST] Error:", error);
+    console.error("\n[SPONSOR MERGE API ERROR]", error);
+
     return NextResponse.json(
       { error: "Failed to merge sponsors" },
       { status: 500 },

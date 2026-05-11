@@ -16,6 +16,12 @@ import {
   History,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 interface AdminEvent {
   id: string | number;
@@ -146,63 +152,86 @@ console.log("======================>",sponsors)
                   </Button>
                 </div>
               )} */}
-              {sponsors.map((sp) => (
-                <div
-                  key={sp.id}
-                  className={cn(
-                    "flex items-center gap-3 rounded-lg border p-3",
-                    sp.changed && "border-destructive/40 bg-destructive/5"
-                  )}
-                >
-                  <div className="h-10 w-10 rounded-md bg-muted flex items-center justify-center text-sm font-bold text-muted-foreground shrink-0">
-                    {sp.name.charAt(0)}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-sm truncate">
-                        {sp.name}
-                      </span>
-                      {sp.tier && (
-                        <Badge
-                          className={cn(
-                            "text-xs",
-                            tierColors[sp.tier] ||
-                              "bg-gray-100 text-gray-600 border-gray-300"
-                          )}
-                          variant="outline"
-                        >
-                          {sp.tier}
-                        </Badge>
-                      )}
-                      {sp.changed && (
-                        <Badge variant="destructive" className="text-xs gap-1">
-                          <AlertCircle className="h-3 w-3" />
-                          Changed
-                        </Badge>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-3 mt-1">
-                      {sp.website_url && (
-                        <a
-                          href={sp.website_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-primary hover:underline inline-flex items-center gap-1 text-xs"
-                        >
-                          {sp.website_url.replace(/^https?:\/\//, "")}{" "}
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
-                      )}
-                      <span className="text-xs text-muted-foreground">
-                        Updated{" "}
-                        {sp.updated_at
-                          ? new Date(sp.updated_at).toLocaleDateString()
-                          : "N/A"}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              ))}
+             {sponsors.map((sp) => (
+  <div
+    key={sp.id}
+    className={cn(
+      "flex items-center justify-between gap-3 rounded-lg border p-3",
+      sp.changed && "border-destructive/40 bg-destructive/5"
+    )}
+  >
+    {/* Left Section */}
+    <div className="flex items-center gap-3 min-w-0 flex-1">
+      <div className="h-10 w-10 rounded-md bg-muted flex items-center justify-center text-sm font-bold text-muted-foreground shrink-0">
+        {sp.name.charAt(0)}
+      </div>
+
+      <div className="flex-1 min-w-0">
+        {/* Sponsor Name */}
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span className="font-medium text-sm truncate block max-w-[220px] cursor-default">
+                {sp.name}
+              </span>
+            </TooltipTrigger>
+
+            {sp.name.length > 25 && (
+              <TooltipContent>
+                <p>{sp.name}</p>
+              </TooltipContent>
+            )}
+          </Tooltip>
+        </TooltipProvider>
+
+        {/* Bottom Row */}
+        <div className="flex items-center gap-3 mt-1">
+          {sp.website_url && (
+            <a
+              href={sp.website_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-primary hover:underline inline-flex items-center gap-1 text-xs truncate max-w-[220px]"
+            >
+              {sp.website_url.replace(/^https?:\/\//, "")}
+              <ExternalLink className="h-3 w-3 shrink-0" />
+            </a>
+          )}
+
+          <span className="text-xs text-muted-foreground whitespace-nowrap">
+            Updated{" "}
+            {sp.updated_at
+              ? new Date(sp.updated_at).toLocaleDateString()
+              : "N/A"}
+          </span>
+        </div>
+      </div>
+    </div>
+
+    {/* Right Section */}
+    <div className="flex items-center gap-2 shrink-0">
+      {sp.tier && (
+        <Badge
+          className={cn(
+            "text-xs",
+            tierColors[sp.tier] ||
+              "bg-gray-100 text-gray-600 border-gray-300"
+          )}
+          variant="outline"
+        >
+          {sp.tier}
+        </Badge>
+      )}
+
+      {sp.changed && (
+        <Badge variant="destructive" className="text-xs gap-1">
+          <AlertCircle className="h-3 w-3" />
+          Changed
+        </Badge>
+      )}
+    </div>
+  </div>
+))}
 
               {/* Scrape History */}
               {/* {logs.length > 0 && (

@@ -62,7 +62,9 @@ export async function GET(request: NextRequest) {
     const eventId = searchParams.get("event_id");
     const tier = searchParams.get("tier");
     const changed = searchParams.get("changed");
-    console.log({ page, limit, offset, eventId, tier, changed });
+    const name = searchParams.get("name");
+    const names = searchParams.get("names");
+    console.log({ page, limit, offset, eventId, tier, changed, name, names });
 
     /**
      * ============================================================
@@ -125,6 +127,20 @@ export async function GET(request: NextRequest) {
     if (tier) cteFilters.push(`s.tier = '${tier.replace(/'/g, "''")}'`);
     if (changed === "true") cteFilters.push(`s.changed = true`);
     if (changed === "false") cteFilters.push(`s.changed = false`);
+    if (name && name.trim()) {
+      const safeName = name.trim().replace(/'/g, "''");
+      cteFilters.push(`LOWER(s.name) LIKE LOWER('%${safeName}%')`);
+    }
+    if (names && names.trim()) {
+      const nameList = names
+        .split(",")
+        .map((n) => n.trim())
+        .filter(Boolean)
+        .map((n) => `'${n.replace(/'/g, "''").toLowerCase()}'`);
+      if (nameList.length > 0) {
+        cteFilters.push(`LOWER(s.name) IN (${nameList.join(",")})`);
+      }
+    }
     const cteExtraWhere =
       cteFilters.length > 0 ? `AND ${cteFilters.join(" AND ")}` : "";
     console.log("cteExtraWhere:", cteExtraWhere);

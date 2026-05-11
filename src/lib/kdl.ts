@@ -243,6 +243,62 @@ export const TABLES: TableDefinition[] = [
   },
   {
     schema_name: "main",
+    table_name: "sponsor_profile",
+    table_description:
+      "Extended profile/contact info for a sponsor (linked 1:N to sponsors.id)",
+    columns: [
+      {
+        name: "id",
+        type: "INTEGER",
+        nullable: false,
+        description: "Sponsor profile identifier",
+      },
+      {
+        name: "sponsor_id",
+        type: "INTEGER",
+        nullable: false,
+        description: "FK to sponsors.id",
+      },
+      {
+        name: "linkdin_url",
+        type: "VARCHAR",
+        nullable: true,
+        description: "LinkedIn URL",
+      },
+      {
+        name: "email",
+        type: "VARCHAR",
+        nullable: true,
+        description: "Contact email",
+      },
+      {
+        name: "website_url",
+        type: "VARCHAR",
+        nullable: true,
+        description: "Sponsor website URL",
+      },
+      {
+        name: "contactnumber",
+        type: "VARCHAR",
+        nullable: true,
+        description: "Contact phone number",
+      },
+      {
+        name: "created_at",
+        type: "TIMESTAMP",
+        nullable: false,
+        description: "Record creation timestamp",
+      },
+      {
+        name: "updated_at",
+        type: "TIMESTAMP",
+        nullable: false,
+        description: "Last updated timestamp",
+      },
+    ],
+  },
+  {
+    schema_name: "main",
     table_name: "scrape_logs",
     table_description: "Logs of sponsor scraping activity",
     columns: [

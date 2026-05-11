@@ -28,7 +28,7 @@ import {
 import { fetchWithAuth } from "@/lib/utils";
 import { EventPagination } from "@/components/events/EventPagination";
 import { getTierConfig } from "@/lib/tierStyles";
-
+import Link from "next/link";
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 const DEFAULT_PAGE_SIZE = PAGE_SIZE_OPTIONS[0];
 
@@ -150,24 +150,23 @@ export function SubscriberEventsView() {
       if (toDate && evt.end_date && evt.end_date > toDate) return false;
       return true;
     });
-  }, [
-    sponsors,
-    includePast,
-    statusFilter,
-    search,
-    fromDate,
-    toDate,
-  ]);
+  }, [sponsors, includePast, statusFilter, search, fromDate, toDate]);
 
   return (
     <div className="flex flex-col p-6 space-y-5">
       <div className="space-y-5">
         {/* Header */}
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">My Events</h1>
-          <p className="text-muted-foreground text-sm mt-0.5">
-            Event data for the events you&apos;re subscribed to.
-          </p>
+        <div className="flex items-start justify-between">
+          <div>
+            <h1 className="text-2xl font-bold text-foreground">My Events</h1>
+            <p className="text-muted-foreground text-sm mt-0.5">
+              Event data for the events you&apos;re subscribed to.
+            </p>
+          </div>
+
+          <Button asChild size="sm" className="shrink-0">
+            <Link href="/dashboard/subscribe">Browse &amp; Subscribe</Link>
+          </Button>
         </div>
 
         {/* Filter panel */}
@@ -279,7 +278,10 @@ export function SubscriberEventsView() {
       <div className="rounded-lg border overflow-hidden bg-card">
         <div className="max-h-[50vh] min-h-[20vh] overflow-y-auto">
           <div className="overflow-x-auto min-w-full">
-            <Table className="min-w-full table-fixed" containerClassName="overflow-visible">
+            <Table
+              className="min-w-full table-fixed"
+              containerClassName="overflow-visible"
+            >
               <TableHeader className="sticky top-0 z-20 bg-background border-b">
                 <TableRow className="bg-muted/40 hover:bg-muted/40">
                   <TableHead className="font-semibold text-foreground">
@@ -413,9 +415,7 @@ export function SubscriberEventsView() {
               </span>
               <Select
                 value={String(pageSize)}
-                onValueChange={(value) =>
-                  handlePageSizeChange(Number(value))
-                }
+                onValueChange={(value) => handlePageSizeChange(Number(value))}
               >
                 <SelectTrigger className="h-8 w-[80px]">
                   <SelectValue />

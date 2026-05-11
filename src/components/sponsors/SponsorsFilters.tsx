@@ -37,9 +37,15 @@ interface SponsorsFiltersProps {
   onLoadMoreSponsors?: () => void;
   sponsorsHasMore?: boolean;
   sponsorsLoadingMore?: boolean;
-  filterEvent: string;
-  onEventChange: (v: string) => void;
-  events: EventOption[];
+  onSponsorDropdownOpen?: () => void;
+  // Optional: separate search state for the in-dropdown search input.
+  // When provided, this drives the dropdown's filter (server-side via ?name=)
+  // independently of the page-level Search field (searchQuery).
+  sponsorDropdownSearch?: string;
+  onSponsorDropdownSearchChange?: (v: string) => void;
+  filterEvent?: string;
+  onEventChange?: (v: string) => void;
+  events?: EventOption[];
   filterTier: string;
   onTierChange: (v: string) => void;
   uniqueTiers: string[];
@@ -74,6 +80,7 @@ export function SponsorsFilters({
   onLoadMoreSponsors,
   sponsorsHasMore,
   sponsorsLoadingMore,
+  onSponsorDropdownOpen,
   filterEvent,
   onEventChange,
   events,
@@ -82,9 +89,14 @@ export function SponsorsFilters({
   uniqueTiers,
   filterChanged,
   onChangedChange,
+  sponsorDropdownSearch,
+  onSponsorDropdownSearchChange,
   layout = "horizontal",
   items,
 }: SponsorsFiltersProps) {
+  const dropdownSearchValue = sponsorDropdownSearch ?? searchQuery;
+  const handleDropdownSearchChange =
+    onSponsorDropdownSearchChange ?? onSearchChange;
   const [sponsorsOpen, setSponsorsOpen] = useState(false);
   const sponsorDropdownRef = useRef<HTMLDivElement>(null);
 
@@ -115,7 +127,7 @@ export function SponsorsFilters({
     const opts = sponsorOptions ?? [];
     const selected = selectedSponsors ?? [];
     const selectedSet = new Set(selected);
-    const q = searchQuery.trim().toLowerCase();
+    const q = dropdownSearchValue.trim().toLowerCase();
     const matches = (name: string) => !q || name.toLowerCase().includes(q);
 
     const selectedFiltered = selected.filter(matches);
@@ -123,7 +135,7 @@ export function SponsorsFilters({
       (name) => !selectedSet.has(name) && matches(name),
     );
     return [...selectedFiltered, ...othersFiltered];
-  }, [sponsorOptions, searchQuery, selectedSponsors]);
+  }, [sponsorOptions, dropdownSearchValue, selectedSponsors]);
 
   if (layout === "grouped-panel") {
     return (
@@ -139,7 +151,13 @@ export function SponsorsFilters({
                   type="button"
                   variant="outline"
                   className={cn("w-full justify-between gap-2", sponsor.className)}
-                  onClick={() => setSponsorsOpen((v) => !v)}
+                  onClick={() =>
+                    setSponsorsOpen((v) => {
+                      const next = !v;
+                      if (next && onSponsorDropdownOpen) onSponsorDropdownOpen();
+                      return next;
+                    })
+                  }
                 >
                   {selectedSponsors.length === 0 ? (
                     <span className="text-muted-foreground">
@@ -154,19 +172,29 @@ export function SponsorsFilters({
                           title={name}
                         >
                           <span className="truncate">{name}</span>
-                          <button
-                            type="button"
-                            className="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full border bg-background text-muted-foreground hover:text-foreground"
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            className="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full border bg-background text-muted-foreground hover:text-foreground cursor-pointer"
                             onClick={(e) => {
                               e.stopPropagation();
                               onSelectedSponsorsChange(
                                 selectedSponsors.filter((s) => s !== name),
                               );
                             }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                onSelectedSponsorsChange(
+                                  selectedSponsors.filter((s) => s !== name),
+                                );
+                              }
+                            }}
                             aria-label={`Remove ${name}`}
                           >
                             <X className="h-3 w-3" />
-                          </button>
+                          </span>
                         </span>
                       ))}
                       {selectedSponsors.length > 3 ? (
@@ -184,8 +212,10 @@ export function SponsorsFilters({
                     <div className="p-2 border-b">
                       <Input
                         placeholder="Search sponsors..."
-                        value={searchQuery}
-                        onChange={(e) => onSearchChange(e.target.value)}
+                        value={dropdownSearchValue}
+                        onChange={(e) =>
+                          handleDropdownSearchChange(e.target.value)
+                        }
                         className="h-9"
                       />
                     </div>
@@ -254,7 +284,7 @@ export function SponsorsFilters({
                   </div>
                 )}
               </div>
-            ) : !event.hidden ? (
+            ) : !event.hidden && events && onEventChange ? (
               <select
                 className={cn(
                   "w-full rounded-md border border-input bg-background px-3 py-2 text-sm",
@@ -262,7 +292,7 @@ export function SponsorsFilters({
                   sponsor.className,
                   event.className,
                 )}
-                value={filterEvent}
+                value={filterEvent ?? "all"}
                 onChange={(e) => onEventChange(e.target.value)}
               >
                 <option value="all">{sponsor.placeholder}</option>
@@ -303,13 +333,13 @@ export function SponsorsFilters({
           className={cn("w-56", search.className)}
         />
       )}
-      {!event.hidden && (
+      {!event.hidden && events && onEventChange && (
         <select
           className={cn(
             "rounded-md border border-input bg-background px-3 py-2 text-sm",
             event.className,
           )}
-          value={filterEvent}
+          value={filterEvent ?? "all"}
           onChange={(e) => onEventChange(e.target.value)}
         >
           <option value="all">{event.placeholder}</option>

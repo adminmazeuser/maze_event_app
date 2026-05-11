@@ -1,111 +1,138 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { User, Bell, Settings } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Bell, Calendar, MapPin, Settings, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Card } from "@/components/ui/card";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
+import { isAdminRole } from "@/lib/roleUtils";
 
-interface UserProfile {
+interface RoleEntry {
+  id: number;
   name: string;
+  clientId?: number;
+}
+
+interface MeUser {
+  id: string;
   email: string;
-  role: string;
-  plan: string;
-  eventsAccessible: number;
-  subscribedEvents: Array<{
-    id: string;
+  name: string;
+  roles: RoleEntry[];
+  companyId?: string;
+  companyName?: string;
+}
+
+interface MeResponse {
+  user: MeUser;
+}
+
+interface SubscribedSponsor {
+  id: number;
+  user_id: number;
+  event: {
+    id: number;
     name: string;
-    isFree: boolean;
-  }>;
+    description?: string;
+    start_date?: string;
+    end_date?: string;
+    location?: string;
+    status?: string;
+    user_id: number;
+  };
+}
+
+interface EventSummary {
+  id: number;
+  name: string;
+  start_date?: string;
+  end_date?: string;
+  location?: string;
+  status?: string;
 }
 
 export default function ProfilePage() {
-  const [user, setUser] = useState<UserProfile | null>(null);
+  const [me, setMe] = useState<MeUser | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // Editable fields seeded from /api/auth/me
   const [displayName, setDisplayName] = useState("");
+  const [email, setEmail] = useState("");
+
+  // Future alert preferences — wired up locally for now
   const [emailAlerts, setEmailAlerts] = useState(false);
   const [whatsappAlerts, setWhatsappAlerts] = useState(false);
 
+  // Subscriber-only data
+  const [subscribedEvents, setSubscribedEvents] = useState<EventSummary[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(false);
+
   useEffect(() => {
-    // Fetch user profile data
-    const fetchUserProfile = async () => {
+    const fetchMe = async () => {
       try {
-        const response = await fetch("/api/auth/me");
-        if (!response.ok) throw new Error("Failed to fetch user profile");
-        
-        const userData = await response.json();
-        
-        // Mock data for profile - in production this would come from the API
-        const profileData: UserProfile = {
-          name: userData.name || "Admin User",
-          email: userData.email || "admin@mailinator.com",
-          role: userData.roles?.[0]?.name === "Admin" ? "Admin" : "Subscriber",
-          plan: "Free",
-          eventsAccessible: 2,
-          subscribedEvents: [
-            {
-              id: "1",
-              name: "TechConnect Summit 2026",
-              isFree: true,
-            },
-            {
-              id: "2",
-              name: "FinTech World 2025",
-              isFree: true,
-            },
-          ],
-        };
-        
-        setUser(profileData);
-        setDisplayName(profileData.name);
-      } catch (error) {
-        console.error("Error fetching user profile:", error);
-        // Set default user data on error
-        const defaultUser: UserProfile = {
-          name: "Admin User",
-          email: "admin@mailinator.com",
-          role: "Admin",
-          plan: "Free",
-          eventsAccessible: 2,
-          subscribedEvents: [
-            {
-              id: "1",
-              name: "TechConnect Summit 2026",
-              isFree: true,
-            },
-            {
-              id: "2",
-              name: "FinTech World 2025",
-              isFree: true,
-            },
-          ],
-        };
-        setUser(defaultUser);
-        setDisplayName(defaultUser.name);
+        const res = await fetch("/api/auth/me");
+        if (!res.ok) throw new Error("Failed to fetch user profile");
+        const data = (await res.json()) as MeResponse;
+        const u = data.user;
+        setMe(u);
+        setDisplayName(u.name || "");
+        setEmail(u.email || "");
+      } catch (err) {
+        console.error("Failed to fetch profile", err);
       } finally {
         setLoading(false);
       }
     };
-
-    fetchUserProfile();
+    fetchMe();
   }, []);
 
+  const isAdmin = me ? isAdminRole(me.roles) : false;
+
+  // Subscribers only: load the events they're subscribed to.
+  useEffect(() => {
+    if (!me || isAdmin) return;
+    const fetchSubscribed = async () => {
+      setEventsLoading(true);
+      try {
+        const res = await fetch(`/api/events?role=subscriber&limit=100`);
+        if (!res.ok) return;
+        const data = await res.json();
+        const rows: SubscribedSponsor[] = data.data || [];
+        const userId = String(me.id);
+        const seen = new Set<number>();
+        const mine: EventSummary[] = [];
+        for (const row of rows) {
+          if (!row.event) continue;
+          if (String(row.event.user_id) !== userId) continue;
+          if (seen.has(row.event.id)) continue;
+          seen.add(row.event.id);
+          mine.push({
+            id: row.event.id,
+            name: row.event.name,
+            start_date: row.event.start_date,
+            end_date: row.event.end_date,
+            location: row.event.location,
+            status: row.event.status,
+          });
+        }
+        setSubscribedEvents(mine);
+      } catch (err) {
+        console.error("Failed to load subscribed events", err);
+      } finally {
+        setEventsLoading(false);
+      }
+    };
+    fetchSubscribed();
+  }, [me, isAdmin]);
+
   const handleSaveChanges = () => {
-    if (user) {
-      setUser({
-        ...user,
-        name: displayName,
-      });
-      // Here you would typically make an API call to save changes
-    }
+    // TODO: persist displayName / email via API
   };
 
   const handleSaveAlertPreferences = () => {
-    // Here you would typically make an API call to save alert preferences
+    // TODO: persist emailAlerts / whatsappAlerts via API
   };
 
   if (loading) {
@@ -116,7 +143,7 @@ export default function ProfilePage() {
     );
   }
 
-  if (!user) {
+  if (!me) {
     return (
       <div className="flex items-center justify-center h-screen">
         <p className="text-destructive">Failed to load profile</p>
@@ -124,42 +151,26 @@ export default function ProfilePage() {
     );
   }
 
-  const avatarLetter = user.email.charAt(0).toUpperCase();
+  const roleNames = me.roles?.map((r) => r.name) ?? [];
+  const roleLabel = roleNames.length > 1 ? "Roles" : "Role";
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Header */}
-      {/* <div className="border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <Avatar className="h-12 w-12 ring-2 ring-border">
-              <AvatarFallback className="bg-primary text-primary-foreground font-semibold">
-                {avatarLetter}
-              </AvatarFallback>
-            </Avatar>
-            <div>
-              <p className="text-sm font-semibold text-muted-foreground">
-                {user.role} User
-              </p>
-              <p className="text-sm text-foreground">{user.email}</p>
-            </div>
-          </div>
-          <Badge className="bg-primary text-primary-foreground">{user.role}</Badge>
-        </div>
-      </div> */}
-
-      {/* Main Content */}
-      <div className="max-w-6xl mx-auto px-4 py-4">
-        {/* Page Title */}
-        <div className="mb-4">
+    <div className="flex h-[calc(100vh-64px)] flex-col bg-background overflow-hidden">
+      {/* Fixed page heading */}
+      <div className="flex-none bg-background">
+        <div className="max-w-6xl mx-auto px-4 py-4">
           <h1 className="text-2xl font-bold text-foreground">Profile</h1>
           <p className="text-sm text-muted-foreground">
             Manage your account details and notification preferences.
           </p>
         </div>
+      </div>
 
-        <div className="space-y-4 w-[70%]">
-          {/* Personal Information Section */}
+      {/* Scrollable content */}
+      <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="max-w-6xl mx-auto px-4 py-4">
+          <div className="space-y-4 w-[70%]">
+          {/* Personal Information */}
           <Card className="p-4">
             <div className="flex items-center gap-3 mb-3">
               <User className="h-5 w-5 text-foreground" />
@@ -187,13 +198,11 @@ export default function ProfilePage() {
                 </Label>
                 <Input
                   id="email"
-                  value={user.email}
-                  disabled
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
                   className="mt-2"
                 />
-                <p className="text-xs text-gray-600 mt-1">
-                  Email cannot be changed.
-                </p>
               </div>
 
               <Button
@@ -205,7 +214,7 @@ export default function ProfilePage() {
             </div>
           </Card>
 
-          {/* Event Alert Preferences Section */}
+          {/* Alert Preferences */}
           <Card className="p-4">
             <div className="flex items-center gap-3 mb-3">
               <Bell className="h-5 w-5 text-foreground" />
@@ -215,17 +224,16 @@ export default function ProfilePage() {
             </div>
 
             <p className="text-sm text-muted-foreground mb-6">
-              Choose how you&apos;d like to be notified about event sponsor changes.
+              Choose how you&apos;d like to be notified about event sponsor
+              changes.
             </p>
 
             <div className="space-y-3">
               <Card className="p-4 border">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <span className="text-sm font-medium text-foreground">
-                      Email Alerts
-                    </span>
-                  </div>
+                  <span className="text-sm font-medium text-foreground">
+                    Email Alerts
+                  </span>
                   <Switch
                     checked={emailAlerts}
                     onCheckedChange={setEmailAlerts}
@@ -235,11 +243,9 @@ export default function ProfilePage() {
 
               <Card className="p-4 border">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-3">
-                    <span className="text-sm font-medium text-foreground">
-                      WhatsApp Alerts
-                    </span>
-                  </div>
+                  <span className="text-sm font-medium text-foreground">
+                    WhatsApp Alerts
+                  </span>
                   <Switch
                     checked={whatsappAlerts}
                     onCheckedChange={setWhatsappAlerts}
@@ -256,7 +262,7 @@ export default function ProfilePage() {
             </Button>
           </Card>
 
-          {/* Account Details Section */}
+          {/* Account Details */}
           <Card className="p-4">
             <div className="flex items-center gap-3 mb-3">
               <Settings className="h-5 w-5 text-foreground" />
@@ -266,59 +272,113 @@ export default function ProfilePage() {
             </div>
 
             <div className="space-y-4">
-              <div className="flex justify-between items-center py-3 border-b">
-                <span className="text-sm text-muted-foreground">Role</span>
-                <span className="text-sm font-medium text-foreground">
-                  {user.role}
-                </span>
-              </div>
-
-              <div className="flex justify-between items-center py-3 border-b">
+              <div className="flex justify-between items-start py-3 gap-4">
                 <span className="text-sm text-muted-foreground">
-                  Current Plan
+                  {roleLabel}
                 </span>
-                <Badge className="bg-blue-100 text-blue-600 hover:bg-blue-100">
-                  {user.plan}
-                </Badge>
+                <div className="flex flex-wrap justify-end gap-1.5">
+                  {roleNames.length === 0 ? (
+                    <span className="text-sm font-medium text-foreground">
+                      —
+                    </span>
+                  ) : (
+                    roleNames.map((name) => (
+                      <Badge
+                        key={name}
+                        variant="outline"
+                        className="text-xs font-medium"
+                      >
+                        {name}
+                      </Badge>
+                    ))
+                  )}
+                </div>
               </div>
 
               <div className="flex justify-between items-center py-3">
                 <span className="text-sm text-muted-foreground">
+                  Current Plan
+                </span>
+                <Badge className="bg-blue-100 text-blue-600 hover:bg-blue-100">
+                  Free
+                </Badge>
+              </div>
+               <div className="flex justify-between items-center py-3">
+                <span className="text-sm text-muted-foreground">
                   Events Accessible
                 </span>
-                <span className="text-sm font-medium text-foreground">
-                  {user.eventsAccessible}
-                </span>
+                <p className="text-600">
+                  {subscribedEvents.length}
+                </p>
               </div>
             </div>
           </Card>
 
-          {/* Subscribed Events Section */}
-          <Card className="p-4">
-            <h2 className="text-lg font-semibold text-foreground mb-2">
-              Subscribed Events
-            </h2>
-            <p className="text-sm text-muted-foreground mb-6">
-              Events you currently have access to.
-            </p>
+          {/* Subscribed Events — subscriber-only */}
+          {!isAdmin && (
+            <Card className="p-4">
+              <h2 className="text-lg font-semibold text-foreground mb-2">
+                Subscribed Events ({subscribedEvents.length})
+              </h2>
+              <p className="text-sm text-muted-foreground mb-6">
+                Events you currently have access to.
+              </p>
 
-            <div className="flex flex-wrap gap-3">
-              {user.subscribedEvents.map((event) => (
-                <Badge
-                  key={event.id}
-                  variant="outline"
-                  className="px-4 py-2 text-sm"
-                >
-                  {event.name}
-                  {event.isFree && (
-                    <span className="ml-2 bg-blue-100 text-blue-600 px-2 py-0.5 rounded text-xs font-semibold">
-                      {user.plan}
-                    </span>
-                  )}
-                </Badge>
-              ))}
-            </div>
-          </Card>
+              {eventsLoading ? (
+                <p className="text-sm text-muted-foreground">
+                  Loading events…
+                </p>
+              ) : subscribedEvents.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  You haven&apos;t subscribed to any events yet.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {subscribedEvents.map((evt) => (
+                    <div
+                      key={evt.id}
+                      className="flex items-center justify-between rounded-md border p-3 gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium text-sm truncate">
+                          {evt.name}
+                        </p>
+                        {(evt.start_date || evt.location) && (
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1 text-xs text-muted-foreground">
+                            {evt.start_date && (
+                              <span className="flex items-center gap-1">
+                                <Calendar className="h-3 w-3" />
+                                {evt.start_date}
+                                {evt.end_date &&
+                                evt.end_date !== evt.start_date
+                                  ? ` – ${evt.end_date}`
+                                  : ""}
+                              </span>
+                            )}
+                            {evt.location && (
+                              <span className="flex items-center gap-1">
+                                <MapPin className="h-3 w-3" />
+                                {evt.location}
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      {evt.status && (
+                        <Badge
+                          variant="outline"
+                          className="text-xs shrink-0"
+                        >
+                          {evt.status}
+                        </Badge>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Card>
+          )}
+        </div>
         </div>
       </div>
     </div>
