@@ -24,6 +24,10 @@ import { Input } from "@/components/ui/input";
 import { fetchEventsApiforSubscribe } from "@/lib/api";
 import { fetchWithAuth } from "@/lib/utils";
 import { toast } from "sonner";
+import { EventPagination } from "@/components/events/EventPagination";
+
+const HISTORY_PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
+const DEFAULT_HISTORY_PAGE_SIZE = HISTORY_PAGE_SIZE_OPTIONS[0];
 
 interface Event {
   id: string | number;
@@ -78,6 +82,12 @@ export default function RefreshLogsPage() {
   const [lastRefreshTime, setLastRefreshTime] = useState<string>("Never");
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const ITEMS_PER_PAGE = 12;
+
+  // Refresh History pagination (client-side)
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPageSize, setHistoryPageSize] = useState<number>(
+    DEFAULT_HISTORY_PAGE_SIZE,
+  );
 
   useEffect(() => {
     loadEvents(1);
@@ -207,8 +217,8 @@ export default function RefreshLogsPage() {
   const handleScroll = useCallback(() => {
     if (!scrollContainerRef.current) return;
 
-    const { scrollLeft, scrollWidth, clientWidth } = scrollContainerRef.current;
-    const isNearEnd = scrollWidth - scrollLeft - clientWidth < 100;
+    const { scrollTop, scrollHeight, clientHeight } = scrollContainerRef.current;
+    const isNearEnd = scrollHeight - scrollTop - clientHeight < 100;
 
     if (isNearEnd && hasMore && !eventsLoading) {
       loadEvents(currentPage + 1);
@@ -359,10 +369,22 @@ export default function RefreshLogsPage() {
   ).length;
   const eventsTracked = new Set(filteredLogs.map((log) => log.event)).size;
 
+  // Reset to page 1 whenever filters or page size change
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setHistoryPage(1);
+  }, [selectedEvent, selectedStatus, startDate, endDate, historyPageSize]);
+
+  const historyTotalPages =
+    historyPageSize > 0 ? Math.max(1, Math.ceil(totalRefreshes / historyPageSize)) : 1;
+  const safeHistoryPage = Math.min(historyPage, historyTotalPages);
+  const historyStart = (safeHistoryPage - 1) * historyPageSize;
+  const paginatedLogs = filteredLogs.slice(historyStart, historyStart + historyPageSize);
+
   return (
-    <div className="flex flex-col gap-8 p-6">
+    <div className="flex h-[calc(100vh-64px)] flex-col gap-6 overflow-hidden p-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-none items-center justify-between">
         <div className="space-y-2">
           <h1 className="text-3xl font-bold tracking-tight">Refresh Logs</h1>
           <p className="text-muted-foreground">
@@ -381,7 +403,7 @@ export default function RefreshLogsPage() {
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid flex-none grid-cols-1 md:grid-cols-4 gap-4">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">
@@ -431,198 +453,250 @@ export default function RefreshLogsPage() {
         </Card>
       </div>
 
-      {/* Manual Refresh by Event Section */}
-      <div className="space-y-4">
-        <div className="space-y-2">
-          <h2 className="text-xl font-semibold">Manual Refresh by Event</h2>
-          <p className="text-sm text-muted-foreground">
-            Trigger manual scrapes for individual events.
-          </p>
-        </div>
+      {/* Single scroll region — begins at Manual Refresh by Event */}
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="flex flex-1 min-h-0 flex-col gap-6 overflow-y-auto pr-1 [&::-webkit-scrollbar]:hidden"
+        style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
+      >
+        {/* Manual Refresh by Event Section */}
+        <div className="flex flex-none flex-col gap-3">
+          <div className="space-y-2">
+            <h2 className="text-xl font-semibold">Manual Refresh by Event</h2>
+            <p className="text-sm text-muted-foreground">
+              Trigger manual scrapes for individual events.
+            </p>
+          </div>
 
-        <div
-          ref={scrollContainerRef}
-          onScroll={handleScroll}
-          className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 overflow-x-auto pb-4"
-        >
-          {eventsLoading && events.length === 0 ? (
-            <div className="col-span-full flex items-center justify-center py-12">
-              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-            </div>
-          ) : (
-            <>
-              {events.map((event) => (
-                <Card key={event.id} className="flex flex-col h-full">
-                  <CardContent className="p-2 flex-1 flex flex-row items-center justify-between gap-3">
-                    <div className="flex-1 min-w-0">
-                      <h2 className="font-medium text-xs line-clamp-2">{event.name}</h2>
-                      <p className="text-xs text-muted-foreground mt-1">
-                        {scrapeLogs[event.id]
-                          ? `Last: ${scrapeLogs[event.id]}`
-                          : "Never refreshed"}
-                      </p>
-                      
-                    </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="flex-shrink-0"
-                      disabled={scrapingEventId === event.id}
-                      onClick={() => handleRefreshEvent(event.id)}
-                    >
-                      {scrapingEventId === event.id ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <RefreshCw className="h-4 w-4" />
-                      )}
-                    </Button>
-                  </CardContent>
-                </Card>
-              ))}
-              {eventsLoading && events.length > 0 && (
-                <div className="col-span-full flex items-center justify-center py-8">
-                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-                </div>
-              )}
-            </>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {eventsLoading && events.length === 0 ? (
+              <div className="col-span-full flex items-center justify-center py-12">
+                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+              </div>
+            ) : (
+              <>
+                {events.map((event) => (
+                  <Card key={event.id} className="flex flex-col h-full">
+                    <CardContent className="p-2 flex-1 flex flex-row items-center justify-between gap-3">
+                      <div className="flex-1 min-w-0">
+                        <h2 className="font-medium text-xs line-clamp-2">{event.name}</h2>
+                        <p className="text-xs text-muted-foreground mt-1">
+                          {scrapeLogs[event.id]
+                            ? `Last: ${scrapeLogs[event.id]}`
+                            : "Never refreshed"}
+                        </p>
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="flex-shrink-0"
+                        disabled={scrapingEventId === event.id}
+                        onClick={() => handleRefreshEvent(event.id)}
+                      >
+                        {scrapingEventId === event.id ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-4 w-4" />
+                        )}
+                      </Button>
+                    </CardContent>
+                  </Card>
+                ))}
+                {eventsLoading && events.length > 0 && (
+                  <div className="col-span-full flex items-center justify-center py-4">
+                    <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+
+          {!hasMore && events.length > 0 && (
+            <p className="text-xs text-muted-foreground text-center">
+              No more events to load
+            </p>
           )}
         </div>
 
-        {!hasMore && events.length > 0 && (
-          <p className="text-xs text-muted-foreground text-center py-2">
-            No more events to load
-          </p>
-        )}
-      </div>
+      {/* Refresh History — inside the combined scroll, but bounded so the
+          table doesn't push the outer scroll way down. Table rows scroll
+          internally if there are more than fit. */}
+      <Card className="flex flex-none flex-col max-h-[520px] overflow-hidden">
+        <CardHeader className="flex-none">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <CardTitle className="text-xl">Refresh History</CardTitle>
 
-      {/* Refresh History Section */}
-      <div className="space-y-4">
-        <div className="space-y-2">
-          <h2 className="text-xl font-semibold">Refresh History</h2>
-        </div>
+            <div className="flex flex-wrap items-end gap-3">
+              {/* Event Filter */}
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-medium text-muted-foreground">
+                  Event
+                </label>
+                <Select value={selectedEvent} onValueChange={setSelectedEvent}>
+                  <SelectTrigger className="h-9 w-36">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Events</SelectItem>
+                    {Array.from(Object.values(eventMap)).map((eventName, idx) => (
+                      <SelectItem key={idx} value={eventName}>
+                        {eventName}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
 
-        {/* Filters */}
-        <div className="flex justify-end">
-          <div className="flex flex-wrap gap-4 p-4 bg-muted/50 rounded-lg">
-          {/* Event Filter */}
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium">Event</label>
-            <Select value={selectedEvent} onValueChange={setSelectedEvent}>
-              <SelectTrigger className="w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Events</SelectItem>
-                {Array.from(Object.values(eventMap)).map((eventName, idx) => (
-                  <SelectItem key={idx} value={eventName}>
-                    {eventName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+              {/* Status Filter */}
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-medium text-muted-foreground">
+                  Status
+                </label>
+                <Select value={selectedStatus} onValueChange={setSelectedStatus}>
+                  <SelectTrigger className="h-9 w-36">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Status</SelectItem>
+                    <SelectItem value="changes">Changes</SelectItem>
+                    <SelectItem value="no_changes">No Changes</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
 
-          {/* Status Filter */}
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium">Status</label>
-            <Select value={selectedStatus} onValueChange={setSelectedStatus}>
-              <SelectTrigger className="w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Status</SelectItem>
-                <SelectItem value="changes">Changes</SelectItem>
-                <SelectItem value="no_changes">No Changes</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
+              {/* From Date */}
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-medium text-muted-foreground">
+                  From
+                </label>
+                <div className="flex items-center gap-2">
+                  <Calendar className="h-4 w-4 text-muted-foreground" />
+                  <Input
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => setStartDate(e.target.value)}
+                    max={today}
+                    className="h-9 w-36"
+                  />
+                </div>
+              </div>
 
-          {/* Date Range Filter */}
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium">From Date</label>
-            <div className="flex items-center gap-2">
-              <Calendar className="h-4 w-4 text-muted-foreground" />
-              <Input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                max={today}
-                className="w-40"
-              />
+              {/* To Date */}
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-medium text-muted-foreground">
+                  To
+                </label>
+                <div className="flex items-center gap-2">
+                  <Calendar className="h-4 w-4 text-muted-foreground" />
+                  <Input
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => setEndDate(e.target.value)}
+                    max={today}
+                    className="h-9 w-36"
+                  />
+                </div>
+              </div>
             </div>
           </div>
+        </CardHeader>
 
-          {/* End Date Filter */}
-          <div className="flex flex-col gap-2">
-            <label className="text-sm font-medium">To Date</label>
-            <div className="flex items-center gap-2">
-              <Calendar className="h-4 w-4 text-muted-foreground" />
-              <Input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                max={today}
-                className="w-40"
-              />
-            </div>
-          </div>
-          </div>
-        </div>
-
-        <div className="border rounded-lg overflow-hidden">
-          {isLoadingHistory ? (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-            </div>
-          ) : (
-            <Table className="table-fixed w-full">
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-1/4">Event</TableHead>
-                  <TableHead className="w-1/4">Refreshed At</TableHead>
-                  <TableHead className="w-1/4">Status</TableHead>
-                  <TableHead className="w-1/4">Summary</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredLogs.length > 0 ? (
-                  filteredLogs.map((log) => (
-                    <TableRow key={`${log.id}-${log.event_id}`}>
-                      <TableCell className="font-medium truncate max-w-[200px]">
-                        {log.event}
-                      </TableCell>
-                      <TableCell className="text-sm text-muted-foreground w-1/4">
-                        {log.refreshedAt}
-                      </TableCell>
-                      <TableCell className="w-1/4">
-                        <Badge
-                          variant={
-                            log.status === "changes"
-                              ? "destructive"
-                              : "secondary"
-                          }
+        <CardContent className="flex flex-1 min-h-0 flex-col overflow-hidden p-0">
+          <div className="h-full min-h-0 overflow-x-auto overflow-y-auto">
+            {isLoadingHistory ? (
+              <div className="flex items-center justify-center py-12">
+                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+              </div>
+            ) : (
+              <Table stickyHeader containerClassName="overflow-visible" className="table-fixed w-full">
+                <TableHeader className="border-b">
+                  <TableRow>
+                    <TableHead className="w-1/4">Event</TableHead>
+                    <TableHead className="w-1/4">Refreshed At</TableHead>
+                    <TableHead className="w-1/4">Status</TableHead>
+                    <TableHead className="w-1/4">Summary</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {paginatedLogs.length > 0 ? (
+                    paginatedLogs.map((log) => (
+                      <TableRow key={`${log.id}-${log.event_id}`}>
+                        <TableCell className="font-medium truncate max-w-[200px]">
+                          {log.event}
+                        </TableCell>
+                        <TableCell className="text-sm text-muted-foreground w-1/4">
+                          {log.refreshedAt}
+                        </TableCell>
+                        <TableCell className="w-1/4">
+                          <Badge
+                            variant={
+                              log.status === "changes"
+                                ? "destructive"
+                                : "secondary"
+                            }
+                          >
+                            {log.status === "changes"
+                              ? "Changes"
+                              : "No Changes"}
+                          </Badge>
+                        </TableCell>
+                        <TableCell
+                          className="text-sm text-muted-foreground truncate max-w-[400px]"
+                          title={log.summary}
                         >
-                          {log.status === "changes"
-                            ? "Changes"
-                            : "No Changes"}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="text-sm text-muted-foreground truncate max-w-[400px]" title={log.summary}>
-                        {log.summary}
+                          {log.summary}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  ) : (
+                    <TableRow>
+                      <TableCell colSpan={4} className="text-center py-8 text-muted-foreground">
+                        No refresh history found for the selected filters.
                       </TableCell>
                     </TableRow>
-                  ))
-                ) : (
-                  <TableRow>
-                    <TableCell colSpan={4} className="text-center py-8 text-muted-foreground">
-                      No refresh history found for the selected filters.
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
-          )}
-        </div>
+                  )}
+                </TableBody>
+              </Table>
+            )}
+          </div>
+        </CardContent>
+
+        {/* Pagination footer */}
+        {!isLoadingHistory && totalRefreshes > 0 && (
+          <div className="flex-none border-t bg-muted/20 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-muted-foreground">Rows per page</span>
+                <Select
+                  value={String(historyPageSize)}
+                  onValueChange={(value) => setHistoryPageSize(Number(value))}
+                >
+                  <SelectTrigger className="h-8 w-[80px]">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {HISTORY_PAGE_SIZE_OPTIONS.map((size) => (
+                      <SelectItem key={size} value={String(size)}>
+                        {size}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="min-w-[200px] flex-1">
+                <EventPagination
+                  page={safeHistoryPage}
+                  totalPages={historyTotalPages}
+                  totalItems={totalRefreshes}
+                  itemsPerPage={historyPageSize}
+                  onPageChange={setHistoryPage}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </Card>
       </div>
     </div>
   );

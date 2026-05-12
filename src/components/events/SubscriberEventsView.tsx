@@ -1,7 +1,8 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -59,14 +60,6 @@ export function SubscriberEventsView() {
   const router = useRouter();
   const pathname = usePathname();
 
-  const [sponsors, setSponsors] = useState<Sponsor[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const [pagination, setPagination] = useState({
-    total: 0,
-    totalPages: 0,
-  });
-
   const [statusFilter, setStatusFilter] = useState("");
   const [search, setSearch] = useState("");
   const [includePast, setIncludePast] = useState(true);
@@ -78,32 +71,28 @@ export function SubscriberEventsView() {
   const tier = searchParams.get("tier") || "";
   const changed = searchParams.get("changed") || "";
 
-  useEffect(() => {
-    const loadData = async () => {
-      setLoading(true);
-      try {
-        const query = new URLSearchParams(searchParams);
-        query.set("role", "subscriber");
-        query.set("limit", String(pageSize));
-
-        const res = await fetchWithAuth(`/api/events?${query.toString()}`);
-
-        const data = await res.json();
-        const sponsorsData: Sponsor[] = data.data || [];
-        const total: number = data.pagination?.total ?? 0;
-        const totalPages: number = data.pagination?.totalPages ?? 0;
-
-        setSponsors(sponsorsData);
-        setPagination({ total, totalPages });
-      } catch (err) {
-        console.error("Failed to load subscriber sponsors", err);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    loadData();
+  const queryString = useMemo(() => {
+    const query = new URLSearchParams(searchParams);
+    query.set("role", "subscriber");
+    query.set("limit", String(pageSize));
+    return query.toString();
   }, [searchParams, pageSize]);
+
+  const { data, isLoading } = useQuery({
+    queryKey: ["subscriber-events", queryString],
+    queryFn: async () => {
+      const res = await fetchWithAuth(`/api/events?${queryString}`);
+      return res.json();
+    },
+    placeholderData: (prev) => prev,
+  });
+
+  const sponsors: Sponsor[] = data?.data || [];
+  const pagination = {
+    total: data?.pagination?.total ?? 0,
+    totalPages: data?.pagination?.totalPages ?? 0,
+  };
+  const loading = isLoading;
 
   const handlePageSizeChange = (size: number) => {
     setPageSize(size);

@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -182,14 +183,9 @@ function getEventField(evt: AdminEvent, field: string): string {
 }
 
 export function AdminEventsView() {
-  const [events, setEvents] = useState<AdminEvent[]>([]);
+  const queryClient = useQueryClient();
+  const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
-  const [pagination, setPagination] = useState({
-    page: 1,
-    limit: DEFAULT_PAGE_SIZE,
-    total: 0,
-  });
-  const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<AdminEvent | null>(null);
   const [sheetEvent, setSheetEvent] = useState<AdminEvent | null>(null);
@@ -201,50 +197,52 @@ export function AdminEventsView() {
   >(null);
   const [refreshing, setRefreshing] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [filterStatus, setFilterStatus] = useState("all");
 
-  const fetchEvents = useCallback(
-    async (page = 1, limit = pageSize) => {
-      setLoading(true);
-      try {
-        const params = new URLSearchParams({
-          page: String(page),
-          limit: String(limit),
-          role: "admin",
-        });
-        if (searchQuery.trim()) params.set("search", searchQuery.trim());
-        if (filterStatus !== "all") params.set("status", filterStatus);
-
-        const response = await fetchWithAuth(
-          `/api/events?${params.toString()}`,
-        );
-        if (!response.ok) {
-          const errorData = await response.json();
-          throw new Error(errorData.error || "Failed to fetch events");
-        }
-        const data = await response.json();
-        setEvents(data.data || []);
-        setPagination({
-          page,
-          limit,
-          total: data.pagination?.total || 0,
-        });
-      } catch (error: any) {
-        toast.error(error.message || "Failed to load events");
-        setEvents([]);
-      } finally {
-        setLoading(false);
-      }
-    },
-    [pageSize, searchQuery, filterStatus],
-  );
-
+  // Debounce search input — keeps typing snappy without firing the API
+  // on every keystroke.
   useEffect(() => {
-    const t = setTimeout(() => {
-      fetchEvents(1, pageSize);
-    }, 300);
+    const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 300);
     return () => clearTimeout(t);
-  }, [fetchEvents, pageSize]);
+  }, [searchQuery]);
+
+  // Reset to page 1 whenever the filter set changes.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPage(1);
+  }, [debouncedSearch, filterStatus, pageSize]);
+
+  const { data, isLoading } = useQuery({
+    queryKey: ["admin-events", page, pageSize, debouncedSearch, filterStatus],
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        page: String(page),
+        limit: String(pageSize),
+        role: "admin",
+      });
+      if (debouncedSearch) params.set("search", debouncedSearch);
+      if (filterStatus !== "all") params.set("status", filterStatus);
+      const res = await fetchWithAuth(`/api/events?${params.toString()}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || "Failed to fetch events");
+      }
+      return res.json();
+    },
+    placeholderData: (prev) => prev,
+  });
+
+  const events: AdminEvent[] = data?.data || [];
+  const pagination = {
+    page,
+    limit: pageSize,
+    total: data?.pagination?.total || 0,
+  };
+  const loading = isLoading;
+
+  const invalidateEvents = () =>
+    queryClient.invalidateQueries({ queryKey: ["admin-events"] });
 
   const handlePageSizeChange = (size: number) => {
     setPageSize(size);
@@ -290,7 +288,7 @@ export function AdminEventsView() {
         setSheetSponsors(sponsors);
         setSheetLogs(logs);
       }
-      await fetchEvents(pagination.page, pageSize);
+      await invalidateEvents();
     } catch (error: any) {
       toast.error(error.message || "Scrape failed");
     } finally {
@@ -314,7 +312,7 @@ export function AdminEventsView() {
         });
         toast.success("Event updated successfully");
       } else {
-        const newEvent = await createEvent({
+        await createEvent({
           name: formData.name,
           description: formData.description,
           start_date: formData.startDate,
@@ -324,10 +322,9 @@ export function AdminEventsView() {
           status: formData.status,
           isFree: formData.isFree,
         });
-        setEvents((prev) => [...prev, newEvent]);
         toast.success("Event created successfully");
       }
-      await fetchEvents(pagination.page);
+      await invalidateEvents();
     } catch (error: any) {
       throw error;
     }
@@ -337,7 +334,7 @@ export function AdminEventsView() {
     try {
       await deleteEvent(id);
       toast.success("Event deleted");
-      await fetchEvents(pagination.page, pageSize);
+      await invalidateEvents();
     } catch (error: any) {
       toast.error(error.message || "Failed to delete event");
     }
@@ -346,7 +343,7 @@ export function AdminEventsView() {
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await fetchEvents(pagination.page);
+      await invalidateEvents();
       toast.success("Events refreshed");
     } catch {
       toast.error("Failed to refresh events");
@@ -612,7 +609,7 @@ export function AdminEventsView() {
               totalPages={Math.max(totalPages, 1)}
               totalItems={pagination.total}
               itemsPerPage={pageSize}
-              onPageChange={(page) => fetchEvents(page, pageSize)}
+              onPageChange={(newPage) => setPage(newPage)}
             />
           </div>
         </div>

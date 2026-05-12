@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -78,13 +79,7 @@ const DEFAULT_PAGE_SIZE = PAGE_SIZE_OPTIONS[0];
 
 export function SubscriberSponsorsView() {
   const [events, setEvents] = useState<Event[]>([]);
-  const [sponsors, setSponsors] = useState<Sponsor[]>([]);
-  const [loading, setLoading] = useState(true);
   const [view, setView] = useState<"grouped" | "table">("grouped");
-  const [pagination, setPagination] = useState({
-    total: 0,
-    totalPages: 0,
-  });
 
   const [searchQuery, setSearchQuery] = useState("");
   const [filterEvent, setFilterEvent] = useState("all");
@@ -101,54 +96,60 @@ export function SubscriberSponsorsView() {
     new Set(),
   );
 
-  const loadData = useCallback(async (pageNo: number) => {
-    setLoading(true);
-    try {
-      const query = new URLSearchParams();
-      query.set("page", String(pageNo));
-      query.set("limit", String(pageSize));
-      if (selectedSponsors.length > 0)
-        query.set("sponsors", selectedSponsors.join(","));
-
-      const res = await fetchWithAuth(`/api/events-with-sponsors?${query.toString()}`);
-
-      if (res.ok) {
-        const data = await res.json();
-        setSponsors(data.sponsors || []);
-        // Build event options from the returned sponsor rows (same API)
-        const rows: any[] = data.sponsors || [];
-        setEvents((prev) => {
-          const byId = new Map<string, Event>();
-          prev.forEach((e) => byId.set(String(e.id), e));
-          rows.forEach((r) => {
-            const id = r.event_id;
-            const name = r.event_name || `Event #${id}`;
-            const status = r.status || "";
-            const key = String(id);
-            if (!byId.has(key)) byId.set(key, { id, name, status });
-          });
-          return Array.from(byId.values());
-        });
-        const total: number = data.pagination?.total ?? 0;
-        const totalPages: number = data.pagination?.totalPages ?? 0;
-        setPagination({ total, totalPages });
-      }
-    } catch (error) {
-      console.error("Error loading sponsors data:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedSponsors, pageSize]);
-
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPage(1);
   }, [searchQuery, filterEvent, filterTier, selectedSponsors, pageSize]);
 
+  const subscriberQueryString = useMemo(() => {
+    const query = new URLSearchParams();
+    query.set("page", String(page));
+    query.set("limit", String(pageSize));
+    if (selectedSponsors.length > 0)
+      query.set("sponsors", selectedSponsors.join(","));
+    return query.toString();
+  }, [page, pageSize, selectedSponsors]);
+
+  const { data: subscriberData, isLoading: loading } = useQuery({
+    queryKey: ["subscriber-sponsors", subscriberQueryString],
+    queryFn: async () => {
+      const res = await fetchWithAuth(
+        `/api/events-with-sponsors?${subscriberQueryString}`,
+      );
+      if (!res.ok) return { sponsors: [], pagination: { total: 0, totalPages: 0 } };
+      return res.json();
+    },
+    placeholderData: (prev) => prev,
+  });
+
+  const sponsors: Sponsor[] = subscriberData?.sponsors || [];
+  const pagination = {
+    total: subscriberData?.pagination?.total ?? 0,
+    totalPages: subscriberData?.pagination?.totalPages ?? 0,
+  };
+
+  // Build the event-filter options from whatever sponsors we have for this page.
   useEffect(() => {
+    const rows = (subscriberData?.sponsors || []) as Array<{
+      event_id: string | number;
+      event_name?: string;
+      status?: string;
+    }>;
+    if (rows.length === 0) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    loadData(page);
-  }, [loadData, page]);
+    setEvents((prev) => {
+      const byId = new Map<string, Event>();
+      prev.forEach((e) => byId.set(String(e.id), e));
+      rows.forEach((r) => {
+        const id = r.event_id;
+        const name = r.event_name || `Event #${id}`;
+        const status = r.status || "";
+        const key = String(id);
+        if (!byId.has(key)) byId.set(key, { id, name, status });
+      });
+      return Array.from(byId.values());
+    });
+  }, [subscriberData]);
 
   const loadMoreSponsorOptions = useCallback(async () => {
     if (sponsorsOptionsLoadingMore || !sponsorsOptionsHasMore) return;

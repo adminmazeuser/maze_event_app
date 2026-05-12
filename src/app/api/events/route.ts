@@ -8,7 +8,7 @@ import {
   tableExists,
   TABLES,
 } from "@/lib/kdl";
-import { getToken, getCurrentUser, getUserDataFromCookie } from "@/lib/auth";
+import { getToken, getCachedKamanUser, dlog } from "@/lib/auth";
 import { decodeJWT } from "@/util";
 
 const EVENTS_TABLE = TABLES.find((table) => table.table_name === "events");
@@ -24,7 +24,7 @@ const quoteSQLString = (value: string | number | null | undefined) => {
 // GET: Retrieve all events
 export async function GET(request: NextRequest) {
   try {
-    console.log("\n================ GET EVENTS API ================");
+    dlog("\n================ GET EVENTS API ================");
 
     /**
      * ============================================================
@@ -54,15 +54,7 @@ export async function GET(request: NextRequest) {
           ? false
           : null;
 
-    console.log({
-      page,
-      limit,
-      offset,
-      tier,
-      changed,
-      search,
-      status,
-    });
+    dlog({ page, limit, offset, tier, changed, search, status });
 
     /**
      * ============================================================
@@ -81,31 +73,21 @@ export async function GET(request: NextRequest) {
      */
 
     const token = await getToken();
-    console.log("Token===============>", token);
+    dlog("Token===============>", token);
 
     let user: any = null;
     let userId: string | number | null = null;
     let effectiveRole: "admin" | "subscriber" | "public" = "public";
 
     if (token) {
-      // Try cookie first
-
-      // Fallback to API
-
-      try {
-        const kamanUser = (await getKamanClient(
-          token,
-        ).users.getCurrentUser()) as any;
-        console.log("kamanuser=====================>", kamanUser);
+      const kamanUser = await getCachedKamanUser(token);
+      if (kamanUser) {
         user = {
-          id: String(kamanUser.id || kamanUser.sub || ""),
+          id: String(kamanUser.id || ""),
           email: kamanUser.email || "",
-          name:
-            kamanUser.name || kamanUser.username || kamanUser.firstName || "",
-          roles: Array.isArray(kamanUser.roles) ? kamanUser.roles : [],
+          name: kamanUser.name || kamanUser.username || "",
+          roles: kamanUser.roles,
         };
-      } catch (e) {
-        console.error("Failed to fetch user:", e);
       }
 
       const decoded = decodeJWT(token);
@@ -132,10 +114,7 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    console.log({
-      userId,
-      effectiveRole,
-    });
+    dlog({ userId, effectiveRole });
 
     const kaman = getKamanClient(token || undefined);
 
@@ -146,8 +125,7 @@ export async function GET(request: NextRequest) {
      */
     if (effectiveRole === "subscriber" && userId) {
 
-      console.log("Subscriber========================>")
-      console.log(userId)
+      dlog("Subscriber========================>", userId);
       // Step 1: Fetch subscriber's event IDs
       const subscriberEventsSQL = `
         SELECT DISTINCT event_id
@@ -155,10 +133,7 @@ export async function GET(request: NextRequest) {
         WHERE user_id = ${userId}
       `;
 
-      console.log(
-        "[Sponsors API] Fetching subscriber events with SQL:",
-        subscriberEventsSQL,
-      );
+      dlog("[Sponsors API] Fetching subscriber events with SQL:", subscriberEventsSQL);
 
       let subscriberEventsResult;
       try {
@@ -166,7 +141,7 @@ export async function GET(request: NextRequest) {
           subscriberEventsSQL,
           lakeName,
         );
-        console.log("=============================>",subscriberEventsResult)
+        dlog("=============================>", subscriberEventsResult);
       } catch (error) {
         console.error(
           "[Sponsors API] Error fetching subscriber events:",
@@ -182,7 +157,7 @@ export async function GET(request: NextRequest) {
         },
       );
 
-      console.log("[Sponsors API] Subscriber event IDs:", eventIds);
+      dlog("[Sponsors API] Subscriber event IDs:", eventIds);
 
       // Return empty if subscriber has no subscribed events
       if (eventIds.length === 0) {
@@ -245,8 +220,8 @@ export async function GET(request: NextRequest) {
         OFFSET ${offset}
       `;
 
-      console.log("[Sponsors API] Sponsors count SQL:", sponsorsCountSQL);
-      console.log("[Sponsors API] Sponsors data SQL:", sponsorsDataSQL);
+      dlog("[Sponsors API] Sponsors count SQL:", sponsorsCountSQL);
+      dlog("[Sponsors API] Sponsors data SQL:", sponsorsDataSQL);
 
       let sponsorsCountResult, sponsorsDataResult;
       try {
@@ -272,8 +247,7 @@ export async function GET(request: NextRequest) {
         (row) => row as Record<string, unknown>,
       );
 
-      console.log("[Sponsors API] Sponsors count:", sponsors.length);
-      console.log("[Sponsors API] Page:", page);
+      dlog("[Sponsors API] Sponsors count:", sponsors.length, "page:", page);
 
       // Step 3: Fetch related events for these sponsors
       const sponsorEventIds = sponsors.map((s) => String(s.event_id));
@@ -353,9 +327,20 @@ export async function GET(request: NextRequest) {
       ? `WHERE ${eventFilters.join(" AND ")}`
       : "";
 
+    // Paginate at the SQL level: first restrict to the page of events,
+    // then join user_events and sponsors only for that page. Without the
+    // inner CTE we'd ship the whole events x sponsors x user_events
+    // product across the wire on every page change.
     const dataSQL = `
+      WITH page_events AS (
+        SELECT e.*
+        FROM "${schema}"."${table}" e
+        ${whereClause}
+        ORDER BY CAST(e.id AS INTEGER) DESC
+        LIMIT ${limit} OFFSET ${offset}
+      )
       SELECT
-        e.*,
+        pe.*,
         ue.user_id,
         ue.subscribed_at,
         s.id as sponsor_id,
@@ -366,20 +351,17 @@ export async function GET(request: NextRequest) {
         s.changed as sponsor_changed,
         s.created_at as sponsor_created_at,
         s.updated_at as sponsor_updated_at
-      FROM "${schema}"."${table}" e
+      FROM page_events pe
       LEFT JOIN "${schema}"."user_events" ue
-        ON e.id = ue.event_id
+        ON pe.id = ue.event_id
       LEFT JOIN "${schema}"."sponsors" s
-        ON e.id = s.event_id
-      ${whereClause}
-      ORDER BY CAST(e.id AS INTEGER) DESC
+        ON pe.id = s.event_id
+      ORDER BY CAST(pe.id AS INTEGER) DESC
     `;
 
     const countSQL = `
-      SELECT COUNT(DISTINCT e.id) AS total
+      SELECT COUNT(*) AS total
       FROM "${schema}"."${table}" e
-      LEFT JOIN "${schema}"."user_events" ue
-        ON e.id = ue.event_id
       ${whereClause}
     `;
 
@@ -457,8 +439,7 @@ export async function GET(request: NextRequest) {
       }
     });
 
-    const allEvents = Array.from(eventsMap.values());
-    const paginatedEvents = allEvents.slice(offset, offset + limit);
+    const paginatedEvents = Array.from(eventsMap.values());
 
     return NextResponse.json({
       data: paginatedEvents,
@@ -508,10 +489,10 @@ export async function POST(request: NextRequest) {
     }
 
     const token: any = await getToken();
-    console.log(token, "===================token");
+    dlog(token, "===================token");
 
     const kaman = getKamanClient(token);
-    console.log("=================>kaman==========", kaman);
+    dlog("=================>kaman==========", kaman);
     const existingEvent = await kaman.kdl.query({
       lakeName: process.env.KDL_LAKEHOUSE || "mazeevents",
       schemaName: EVENTS_TABLE?.schema_name || "main",
@@ -529,55 +510,34 @@ export async function POST(request: NextRequest) {
       // Check if category_values table exists, create if not
       const exists = await tableExists(token, "main", "events");
       if (!exists) {
-        console.log(" Table doesn't exist, creating...");
+        dlog(" Table doesn't exist, creating...");
         const tableDefinition = TABLES.find((t) => t.table_name === "events");
         if (tableDefinition) {
           await createTable(token, tableDefinition);
-          console.log(" Table created successfully");
+          dlog(" Table created successfully");
         }
       }
       const lakehouse = process.env.KDL_LAKEHOUSE || "mazeevents";
       const eventsSchema = EVENTS_TABLE?.schema_name || "main";
       const eventsTable = EVENTS_TABLE?.table_name || "events";
 
-      // Pull all existing ids and compute the next available one in JS.
-      // Casting to INTEGER makes this robust whether the column is stored
-      // as VARCHAR (legacy data) or INTEGER (new schema). Doing the
-      // uniqueness check in code also guards against KDL upserting on a
-      // colliding id.
-      const allIdsSQL = `
-        SELECT CAST(id AS INTEGER) AS id_int
+      // Use MAX(id)+1 at the SQL layer rather than shipping every row
+      // to compute the next id in JS. CAST handles legacy VARCHAR ids.
+      const maxIdSQL = `
+        SELECT COALESCE(MAX(CAST(id AS INTEGER)), 0) AS max_id
         FROM "${eventsSchema}"."${eventsTable}"
       `;
-      const allIdsResult = await kaman.kdl.executeSQL(allIdsSQL, lakehouse);
-      const existingIds = new Set<number>(
-        ((allIdsResult?.data || []) as unknown[])
-          .map((row) => {
-            const r = row as Record<string, unknown>;
-            const n = Number(r.id_int);
-            return Number.isFinite(n) ? n : null;
-          })
-          .filter((n): n is number => n !== null)
+      const maxIdResult = await kaman.kdl.executeSQL(maxIdSQL, lakehouse);
+      const maxId = Number(
+        ((maxIdResult?.data?.[0] ?? {}) as unknown as Record<string, unknown>)
+          .max_id ?? 0,
       );
+      const nextId = (Number.isFinite(maxId) ? maxId : 0) + 1;
 
-      const maxId = existingIds.size === 0 ? 0 : Math.max(...existingIds);
-      let nextId = maxId + 1;
-      while (existingIds.has(nextId)) {
-        nextId += 1;
-      }
-
-      console.log(
-        "[Events POST] computed nextId:",
-        nextId,
-        "(existing count=",
-        existingIds.size,
-        ", max=",
-        maxId,
-        ")"
-      );
+      dlog("[Events POST] computed nextId:", nextId, "(max=", maxId, ")");
 
       const valueData = {
-        id: nextId,
+        
         name: body.name,
         description: body.description,
         start_date: body.start_date,
@@ -587,11 +547,12 @@ export async function POST(request: NextRequest) {
         status: body.status,
         created_at: new Date().toISOString(),
         isFree: body.isFree ?? true,
+        id: nextId,
       };
 
-      console.log(" Creating value:", valueData);
+      dlog(" Creating value:", valueData);
       const result = await insertIntoKDL(token, "events", [valueData]);
-      console.log(" Insert result:", result);
+      dlog(" Insert result:", result);
 
       return NextResponse.json(result, { status: 201 });
     } catch (error) {

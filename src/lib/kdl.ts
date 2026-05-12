@@ -278,7 +278,7 @@ export const TABLES: TableDefinition[] = [
         description: "Sponsor website URL",
       },
       {
-        name: "contactnumber",
+        name: "contact_number",
         type: "VARCHAR",
         nullable: true,
         description: "Contact phone number",

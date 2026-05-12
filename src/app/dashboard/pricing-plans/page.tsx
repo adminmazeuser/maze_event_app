@@ -1,5 +1,52 @@
 "use client";
 
+import { Sparkles } from "lucide-react";
+
+export default function PricingPlansPage() {
+  return (
+    <div className="relative flex items-center justify-center min-h-[calc(100vh-64px)] overflow-hidden bg-gradient-to-br from-indigo-50 via-white to-pink-50">
+      {/* Animated color blobs */}
+      <div className="absolute top-1/4 left-1/4 w-72 h-72 bg-purple-300 rounded-full mix-blend-multiply filter blur-3xl opacity-40 animate-pulse" />
+      <div
+        className="absolute top-1/3 right-1/4 w-72 h-72 bg-pink-300 rounded-full mix-blend-multiply filter blur-3xl opacity-40 animate-pulse"
+        style={{ animationDelay: "1s" }}
+      />
+      <div
+        className="absolute bottom-1/4 left-1/3 w-72 h-72 bg-indigo-300 rounded-full mix-blend-multiply filter blur-3xl opacity-40 animate-pulse"
+        style={{ animationDelay: "2s" }}
+      />
+
+      {/* Content */}
+      <div className="relative z-10 text-center px-6">
+        <div className="inline-flex items-center justify-center w-20 h-20 rounded-2xl bg-gradient-to-br from-indigo-500 via-purple-500 to-pink-500 mb-8 shadow-2xl shadow-purple-500/30 rotate-3 hover:rotate-0 transition-transform duration-500">
+          <Sparkles className="w-10 h-10 text-white" />
+        </div>
+
+        <h1 className="text-6xl md:text-7xl font-extrabold tracking-tight bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-600 bg-clip-text text-transparent mb-6">
+          Coming Soon
+        </h1>
+
+        <p className="text-lg md:text-xl text-muted-foreground max-w-md mx-auto mb-8">
+          We&apos;re crafting something amazing. Pricing plans will be available
+          soon.
+        </p>
+
+        <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/60 backdrop-blur border border-purple-200 text-sm text-purple-700 shadow-sm">
+          <span className="relative flex h-2 w-2">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-green-400 opacity-75" />
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-green-500" />
+          </span>
+          Stay tuned for updates
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ─────────────────────────────────────────────────────────────────────
+   ORIGINAL DESIGN — preserved for future restoration.
+   ─────────────────────────────────────────────────────────────────────
+
 import { useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -147,14 +194,12 @@ export default function PricingPlansPage() {
     }
 
     if (editingPlan) {
-      // Update existing plan
       setPlans(
         plans.map((p) =>
           p.id === editingPlan.id ? { ...formData, id: p.id } as Plan : p
         )
       );
     } else {
-      // Add new plan
       const newPlan: Plan = {
         id: Date.now().toString(),
         name: formData.name || "",
@@ -180,7 +225,6 @@ export default function PricingPlansPage() {
 
   return (
     <div className="flex flex-col gap-8 p-6">
-      {/* Header */}
       <div className="flex items-center justify-between">
         <div className="space-y-2">
           <h1 className="text-3xl font-bold tracking-tight">Pricing Plans</h1>
@@ -198,7 +242,6 @@ export default function PricingPlansPage() {
         </Button>
       </div>
 
-      {/* Plans Grid */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {plans.map((plan) => (
           <Card
@@ -220,7 +263,6 @@ export default function PricingPlansPage() {
             </CardHeader>
 
             <CardContent className="space-y-6">
-              {/* Price */}
               <div className="text-center">
                 <div className="flex items-baseline justify-center gap-1">
                   <span className="text-4xl font-bold">${plan.price}</span>
@@ -237,7 +279,6 @@ export default function PricingPlansPage() {
                 </p>
               </div>
 
-              {/* Features */}
               <div className="space-y-2">
                 {plan.features.map((feature, index) => (
                   <div key={index} className="flex items-start gap-2">
@@ -247,7 +288,6 @@ export default function PricingPlansPage() {
                 ))}
               </div>
 
-              {/* Actions */}
               <div className="flex gap-2 pt-4 justify-center">
                 <Button
                   variant="outline"
@@ -273,7 +313,6 @@ export default function PricingPlansPage() {
         ))}
       </div>
 
-      {/* Create/Edit Plan Dialog */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
         <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -283,7 +322,6 @@ export default function PricingPlansPage() {
           </DialogHeader>
 
           <div className="space-y-6">
-            {/* Plan Name */}
             <div className="space-y-2">
               <Label htmlFor="plan-name">Plan Name</Label>
               <Input
@@ -296,7 +334,6 @@ export default function PricingPlansPage() {
               />
             </div>
 
-            {/* Price and Interval */}
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="price">Price ($)</Label>
@@ -333,7 +370,6 @@ export default function PricingPlansPage() {
               </div>
             </div>
 
-            {/* Max Events */}
             <div className="space-y-2">
               <Label htmlFor="max-events">Max Events (-1 for unlimited)</Label>
               <Input
@@ -347,7 +383,6 @@ export default function PricingPlansPage() {
               />
             </div>
 
-            {/* Features */}
             <div className="space-y-2">
               <Label htmlFor="features">Features (one per line)</Label>
               <div className="space-y-2">
@@ -369,7 +404,6 @@ export default function PricingPlansPage() {
                   </Button>
                 </div>
 
-                {/* Features List */}
                 <div className="space-y-1 max-h-32 overflow-y-auto bg-muted p-2 rounded">
                   {(formData.features || []).map((feature, index) => (
                     <div
@@ -389,7 +423,6 @@ export default function PricingPlansPage() {
               </div>
             </div>
 
-            {/* Popular Checkbox */}
             <div className="flex items-center space-x-2">
               <Checkbox
                 id="popular"
@@ -403,7 +436,6 @@ export default function PricingPlansPage() {
               </Label>
             </div>
 
-            {/* Action Buttons */}
             <div className="flex gap-2 justify-end pt-4">
               <Button variant="outline" onClick={handleCloseDialog}>
                 Cancel
@@ -418,3 +450,5 @@ export default function PricingPlansPage() {
     </div>
   );
 }
+
+*/

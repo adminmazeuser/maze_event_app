@@ -30,7 +30,7 @@ const adminNavItems = [
   { to: "/dashboard/events", icon: Calendar, label: "Events" },
   { to: "/dashboard/sponsors", icon: Users, label: "Sponsors" },
   { to: "/dashboard/subscribers", icon: UserPlus, label: "Subscribers" },
-  { to: "/dashboard/pricing-plans", icon: CreditCard, label: "Pricing Plans" },
+  // { to: "/dashboard/pricing-plans", icon: CreditCard, label: "Pricing Plans" },
   { to: "/dashboard/refresh-logs", icon: RefreshCw, label: "Refresh Logs" },
   { to: "/dashboard/settings", icon: Settings, label: "Settings" },
 ];

@@ -4,6 +4,7 @@ import {
   createTable,
   getLastInsertedRow,
   insertIntoKDL,
+  syncTableSchema,
   tableExists,
   updateInKDL,
   TABLES,
@@ -114,18 +115,23 @@ export async function POST(request: NextRequest) {
     console.log("[STEP 4] Checking mapping table exists...");
 
     const exists = await tableExists(token, schema, table);
+    const tableDef = TABLES.find((t) => t.table_name === table);
 
     console.log("[TABLE EXISTS]", exists);
 
     if (!exists) {
       console.log("[TABLE MISSING] Creating table...");
 
-      const tableDef = TABLES.find((t) => t.table_name === table);
-
       if (tableDef) {
         await createTable(token, tableDef);
         console.log("[TABLE CREATED SUCCESSFULLY]");
       }
+    } else if (tableDef) {
+      // Table exists — make sure its columns match the current TABLES definition
+      // (adds received_sponsor_id / mapped_sponsor_id etc. if missing).
+      console.log("[TABLE EXISTS] Syncing schema for new columns...");
+      await syncTableSchema(token, tableDef);
+      console.log("[SCHEMA SYNC COMPLETE]");
     }
 
     /**
@@ -161,8 +167,7 @@ export async function POST(request: NextRequest) {
       KDL_LAKEHOUSE,
     );
 
-    const foundSponsors =
-      (sponsorsCheck.data || []) as unknown as SponsorRow[];
+    const foundSponsors = (sponsorsCheck.data || []) as unknown as SponsorRow[];
 
     console.log("[FOUND SPONSORS]", foundSponsors);
 
@@ -242,9 +247,7 @@ export async function POST(request: NextRequest) {
     const lastIdRaw = (lastRow as Record<string, unknown>)?.id;
 
     const lastId =
-      typeof lastIdRaw === "number"
-        ? lastIdRaw
-        : Number(lastIdRaw || 0);
+      typeof lastIdRaw === "number" ? lastIdRaw : Number(lastIdRaw || 0);
 
     const nextId = Number.isFinite(lastId) ? lastId + 1 : 1;
 
@@ -262,12 +265,13 @@ export async function POST(request: NextRequest) {
 
     const newMapping = {
       id: nextId,
-      received_sponsor_id: Number(sourceId),
-      mapped_sponsor_id: Number(targetId),
+
       received_name: sourceSponsor.name,
       mapped_name: targetSponsor.name,
       created_at: now,
       updated_at: now,
+      received_sponsor_id: Number(sourceId),
+      mapped_sponsor_id: Number(targetId),
     };
 
     console.log("[NEW MAPPING]", newMapping);

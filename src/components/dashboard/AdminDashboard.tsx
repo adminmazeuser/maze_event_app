@@ -192,7 +192,7 @@ export default function DashboardPage() {
     },
     {
       label: "Monthly Revenue",
-      value: "$157",
+      value: "$ 0",
       sub: "From 4 paid subscribers",
       icon: AlertTriangle,
       color: "text-primary",
@@ -203,57 +203,62 @@ export default function DashboardPage() {
   const isAdmin = isAdminUser(user);
 
   return (
-    <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">
-            {isAdmin
-              ? "Admin Dashboard"
-              : `Welcome back, ${user?.name || "User"}`}
-          </h1>
+    <div className="h-full flex flex-col overflow-hidden">
+      <div className="p-6 pb-6 space-y-6 flex-shrink-0">
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-2xl font-bold text-foreground">
+              {isAdmin
+                ? "Admin Dashboard"
+                : `Welcome back, ${user?.name || "User"}`}
+            </h1>
 
-          <p className="text-muted-foreground">
-            {isAdmin
-              ? "System-wide overview of events, sponsors, and subscribers."
-              : "Here's what's happening with your tracked events and sponsors."}
-          </p>
+            <p className="text-muted-foreground">
+              {isAdmin
+                ? "System-wide overview of events, sponsors, and subscribers."
+                : "Here's what's happening with your tracked events and sponsors."}
+            </p>
+          </div>
+
+          {/* <Button
+            className="text-base font-bold"
+            onClick={() => {
+              router.push("/dashboard/subscribe");
+            }}
+          >
+            <Star />
+            Upgrade Plan
+          </Button> */}
         </div>
 
-        {/* <Button
-          className="text-base font-bold"
-          onClick={() => {
-            router.push("/dashboard/subscribe");
-          }}
-        >
-          <Star />
-          Upgrade Plan
-        </Button> */}
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+          {statCards.map((s) => (
+            <Card
+              key={s.label}
+              className="hover:shadow-md cursor-pointer transition-all hover:scale-105"
+              onClick={s.onClick}
+            >
+              <CardHeader className="flex flex-row items-center justify-between pb-2">
+                <CardTitle className="text-sm font-medium text-muted-foreground">
+                  {s.label}
+                </CardTitle>
+                <s.icon className={cn("h-4 w-4", s.color)} />
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold text-foreground">
+                  {s.value}
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">{s.sub}</p>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
       </div>
-
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        {statCards.map((s) => (
-          <Card
-            key={s.label}
-            className="hover:shadow-md cursor-pointer transition-all hover:scale-105"
-            onClick={s.onClick}
-          >
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">
-                {s.label}
-              </CardTitle>
-              <s.icon className={cn("h-4 w-4", s.color)} />
-            </CardHeader>
-            <CardContent>
-              <div className="text-2xl font-bold text-foreground">
-                {s.value}
-              </div>
-              <p className="text-xs text-muted-foreground mt-1">{s.sub}</p>
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-
-      <div className="grid gap-4 md:grid-cols-2">
+      <div
+        className="flex-1 overflow-y-auto px-6 pt-8 pb-6 space-y-6 [&::-webkit-scrollbar]:hidden"
+        style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
+      >
+        <div className="grid gap-4 md:grid-cols-2">
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Event Status Breakdown</CardTitle>
@@ -328,52 +333,52 @@ export default function DashboardPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {Object.entries(stats.tierDistribution).length > 0 ? (
-              <ResponsiveContainer width="100%" height={250}>
-                <PieChart>
-                  <Pie
-                    data={Object.entries(stats.tierDistribution).map(
-                      ([tier, count]) => ({
-                        name: tier,
-                        value: count,
-                      }),
-                    )}
-                    cx="50%"
-                    cy="50%"
-                    labelLine={false}
-                    label={({ name, value }) => `${name}: ${value}`}
-                    outerRadius={80}
-                    fill="#8884d8"
-                    dataKey="value"
-                  >
-                    {Object.entries(stats.tierDistribution).map((_, index) => {
-                      const colors = [
-                        "#fbbf24",
-                        "#a855f7",
-                        "#3b82f6",
-                        "#ec4899",
-                        "#6366f1",
-                        "#06b6d4",
-                      ];
-                      return (
+            {(() => {
+              const allowedTiers = ["Gold", "Silver", "Bronze"];
+              const tierColors: Record<string, string> = {
+                Gold: "#fbbf24",
+                Silver: "#9ca3af",
+                Bronze: "#b45309",
+              };
+              const filteredTiers = allowedTiers
+                .filter((tier) => stats.tierDistribution[tier] !== undefined)
+                .map((tier) => ({
+                  name: tier,
+                  value: stats.tierDistribution[tier],
+                }));
+
+              return filteredTiers.length > 0 ? (
+                <ResponsiveContainer width="100%" height={250}>
+                  <PieChart>
+                    <Pie
+                      data={filteredTiers}
+                      cx="50%"
+                      cy="50%"
+                      labelLine={false}
+                      label={({ name, value }) => `${name}: ${value}`}
+                      outerRadius={80}
+                      fill="#8884d8"
+                      dataKey="value"
+                    >
+                      {filteredTiers.map((entry) => (
                         <Cell
-                          key={`cell-${index}`}
-                          fill={colors[index % colors.length]}
+                          key={`cell-${entry.name}`}
+                          fill={tierColors[entry.name]}
                         />
-                      );
-                    })}
-                  </Pie>
-                  <Tooltip />
-                  <Legend />
-                </PieChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="flex items-center justify-center h-[300px]">
-                <p className="text-sm text-muted-foreground">
-                  No sponsor tier data available
-                </p>
-              </div>
-            )}
+                      ))}
+                    </Pie>
+                    <Tooltip />
+                    <Legend />
+                  </PieChart>
+                </ResponsiveContainer>
+              ) : (
+                <div className="flex items-center justify-center h-[300px]">
+                  <p className="text-sm text-muted-foreground">
+                    No sponsor tier data available
+                  </p>
+                </div>
+              );
+            })()}
           </CardContent>
         </Card>
       </div>
@@ -406,13 +411,13 @@ export default function DashboardPage() {
               }
               return (
                 <div className="space-y-4">
-                  {logs.map((log: any) => {
+                  {logs.map((log: any, idx: number) => {
                     const event = stats.events.find(
                       (e: any) => String(e.id) === String(log.event_id),
                     );
                     return (
                       <div
-                        key={log.id}
+                        key={`${log.id}-${log.scraped_at ?? idx}`}
                         className="flex items-start gap-3 pb-3 border-b last:border-0 last:pb-0"
                       >
                         <div
@@ -512,6 +517,7 @@ export default function DashboardPage() {
             </Button>
           </CardContent>
         </Card>
+      </div>
       </div>
     </div>
   );

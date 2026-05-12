@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getKamanClient } from "@/lib/kaman";
 import { getToken } from "@/lib/auth";
 import { decodeJWT } from "@/util";
+import { executeSQL } from "@/lib/kdl";
 
 const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 
@@ -50,28 +51,29 @@ export async function GET() {
       });
       changedSponsors = Number((changedResult.data?.[0] as any)?.total || 0);
 
-      // Fetch all sponsors to count by tier
-      const allSponsorsResult = await kaman.kdl.query({
-        lakeName: KDL_LAKEHOUSE,
-        schemaName: "main",
-        tableName: "sponsors",
-        limit: 10000,
-      });
-      const allSponsors = (allSponsorsResult.data || []) as any[];
+      // Count, per canonical tier, how many found_name variants are mapped to it.
+      // tiers (canonical)  ←  mapping_tier_name.tier_id  (no sponsors join)
       tierDistribution = {};
-      
-      // Count sponsors by tier (actual tier names from database)
-      allSponsors.forEach((sponsor: any) => {
-        if (sponsor.tier) {
-          tierDistribution[sponsor.tier] = (tierDistribution[sponsor.tier] || 0) + 1;
+      try {
+        const tierGroupSql = `
+          SELECT t.tier_name AS tier_name, COUNT(m.id) AS count
+          FROM "main"."tiers" t
+          LEFT JOIN "main"."mapping_tier_name" m ON m.tier_id = t.id
+          GROUP BY t.tier_name
+        `;
+        const tierGroupResult = await executeSQL<{ tier_name: string; count: number | string }>(
+          token,
+          tierGroupSql,
+        );
+        for (const row of tierGroupResult.data || []) {
+          if (!row?.tier_name) continue;
+          tierDistribution[row.tier_name] = Number(row.count) || 0;
         }
-      });
-      
-      console.log("Tier Distribution:", {
-        totalSponsors: allSponsors.length,
-        tierDistribution,
-        sponsors: allSponsors.slice(0, 5).map((s: any) => ({ name: s.name, tier: s.tier }))
-      });
+      } catch (err) {
+        console.warn("Failed to compute mapped tier distribution", err);
+      }
+
+      console.log("Tier Distribution (mapped):", tierDistribution);
     } catch {
       // sponsors table may not exist yet
     }

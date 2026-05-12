@@ -333,139 +333,404 @@ async function extractSponsorsViaAgent(
   kaman: any,
   url: string
 ): Promise<ExtractedSponsor[]> {
+
+  console.log("\n==================================================");
+  console.log("🚀 extractSponsorsViaAgent START");
+  console.log("==================================================");
+
+  console.log("[INIT] Incoming URL:", url);
+
   const prompt = EXTRACTION_PROMPT.replace("{URL}", url);
+
+  console.log("[PROMPT GENERATED]");
+  console.log(prompt);
+
   const sessionId = `scrape-${Date.now()}`;
 
-  let extractedSponsors: ExtractedSponsor[] = [];
-  let fullResponse = "";
-  let gotToolResult = false;
-  let msgCount = 0;
+  console.log("[SESSION ID]", sessionId);
 
-  console.log(`[Scrape:Agent] Sending to expert ${SCRAPE_EXPERT_ID} | sessionId=${sessionId}`);
-  console.log(`[Scrape:Agent] Prompt: ${prompt.substring(0, 150)}...`);
+  let extractedSponsors: ExtractedSponsor[] = [];
+  console.log("[STATE] extractedSponsors initialized");
+
+  let fullResponse = "";
+  console.log("[STATE] fullResponse initialized");
+
+  let gotToolResult = false;
+  console.log("[STATE] gotToolResult initialized:", gotToolResult);
+
+  let msgCount = 0;
+  console.log("[STATE] msgCount initialized:", msgCount);
+
+  console.log("[CONFIG] SCRAPE_EXPERT_ID:", SCRAPE_EXPERT_ID);
+  console.log("[CONFIG] SPONSOR_EXTRACTION_TOOL:", SPONSOR_EXTRACTION_TOOL);
+
+  console.log("[AGENT] Sending message to expert...");
+  console.log(`[AGENT] Expert ID: ${SCRAPE_EXPERT_ID}`);
+  console.log(`[AGENT] Session ID: ${sessionId}`);
 
   try {
-    console.log("======================extractSponsorsViaAgent============================");
-    
-    console.log("Start extracting sponsors");
-    console.log("SCRAPE_EXPERT_ID",SCRAPE_EXPERT_ID);
-    console.log("SPONSOR_EXTRACTION_TOOL",SPONSOR_EXTRACTION_TOOL);
-    
-    
-    console.log("======================extractSponsorsViaAgent============================");
-    for await (const msg of kaman.chat.sendMessage({
+    console.log("[TRY BLOCK] Entered");
+
+    const streamPayload = {
       sessionId,
       expertId: SCRAPE_EXPERT_ID,
-      input: { type: "text", text: prompt },
+      input: {
+        type: "text",
+        text: prompt,
+      },
       uiTools: [SPONSOR_EXTRACTION_TOOL],
-    })) {
+    };
+
+    console.log("[STREAM PAYLOAD]");
+    console.log(JSON.stringify(streamPayload, null, 2));
+
+    console.log("[STREAM] Starting stream...");
+
+    for await (const msg of kaman.chat.sendMessage(streamPayload)) {
+
+      console.log("\n----------------------------------------");
+      console.log("[NEW MESSAGE RECEIVED]");
+      console.log("----------------------------------------");
+
       msgCount++;
 
-      // Log every message type we receive
+      console.log("[MESSAGE COUNT]", msgCount);
+
+      console.log("[RAW MESSAGE]");
+      console.log(JSON.stringify(msg, null, 2));
+
+      /**
+       * ============================================================
+       * THOUGHTS
+       * ============================================================
+       */
+
       if (msg.thought) {
-        console.log(`[Scrape:Agent] msg#${msgCount} thought: ${String(msg.thought).substring(0, 100)}...`);
-      }
-      if (msg.error) {
-        console.error(`[Scrape:Agent] msg#${msgCount} ERROR: ${msg.error}`);
-      }
-      if (msg.interrupt) {
-        console.log(`[Scrape:Agent] msg#${msgCount} interrupt:`, JSON.stringify(msg.interrupt).substring(0, 200));
+        console.log("[THOUGHT DETECTED]");
+        console.log(msg.thought);
+      } else {
+        console.log("[THOUGHT] No thought present");
       }
 
-      // Handle uiTool call from the agent
+      /**
+       * ============================================================
+       * ERRORS
+       * ============================================================
+       */
+
+      if (msg.error) {
+        console.error("[MESSAGE ERROR]");
+        console.error(msg.error);
+      } else {
+        console.log("[MESSAGE ERROR] None");
+      }
+
+      /**
+       * ============================================================
+       * INTERRUPTS
+       * ============================================================
+       */
+
+      if (msg.interrupt) {
+        console.log("[INTERRUPT DETECTED]");
+        console.log(JSON.stringify(msg.interrupt, null, 2));
+      } else {
+        console.log("[INTERRUPT] None");
+      }
+
+      /**
+       * ============================================================
+       * TOOL HANDLING
+       * ============================================================
+       */
+
       if (msg.tool) {
-        console.log(`[Scrape:Agent] msg#${msgCount} TOOL CALL: ${msg.tool.toolName} | id=${msg.tool.id}`);
-        console.log(`[Scrape:Agent] Tool args: ${JSON.stringify(msg.tool.args).substring(0, 500)}`);
+
+        console.log("[TOOL DETECTED]");
+        console.log("[TOOL NAME]", msg.tool.toolName);
+        console.log("[TOOL ID]", msg.tool.id);
+
+        console.log("[TOOL ARGS]");
+        console.log(JSON.stringify(msg.tool.args, null, 2));
 
         if (msg.tool.toolName === "return_sponsors") {
+
+          console.log("[MATCHED TOOL] return_sponsors");
+
           gotToolResult = true;
+
+          console.log("[STATE UPDATE] gotToolResult =", gotToolResult);
+
           const args = msg.tool.args;
+
+          console.log("[ARGS]");
+          console.log(args);
+
           const sponsors = args?.sponsors || args;
 
+          console.log("[SPONSORS RAW]");
+          console.log(sponsors);
+
+          console.log("[TYPE OF SPONSORS]", typeof sponsors);
+          console.log("[IS ARRAY]", Array.isArray(sponsors));
+
           if (Array.isArray(sponsors)) {
+
+            console.log("[PROCESSING SPONSOR ARRAY]");
+            console.log("[SPONSOR COUNT]", sponsors.length);
+
             extractedSponsors = sponsors
-              .filter((item: any) => item.name && typeof item.name === "string")
-              .map((item: any) => ({
+              .filter((item: any, index: number) => {
+
+                console.log(`\n[FILTER] Checking sponsor index ${index}`);
+                console.log(item);
+
+                const valid =
+                  item.name && typeof item.name === "string";
+
+                console.log("[FILTER RESULT]", valid);
+
+                return valid;
+              })
+              .map((item: any, index: number) => {
+
+                console.log(`\n[MAP] Transforming sponsor index ${index}`);
+                console.log(item);
+
+                const transformed = {
+                  name: item.name.trim(),
+                  tier: item.tier || null,
+                  logo_url: item.logo_url || null,
+                  website_url: item.website_url || null,
+                };
+
+                console.log("[TRANSFORMED SPONSOR]");
+                console.log(transformed);
+
+                return transformed;
+              });
+
+            console.log("[FINAL EXTRACTED SPONSORS]");
+            console.log(extractedSponsors);
+
+            console.log(
+              `[SUCCESS] Parsed ${extractedSponsors.length} sponsors`
+            );
+
+          } else {
+
+            console.warn("[WARNING] sponsors is NOT an array");
+
+            console.log("[SPONSORS VALUE]");
+            console.log(sponsors);
+          }
+
+          /**
+           * ============================================================
+           * RESPOND TO TOOL
+           * ============================================================
+           */
+
+          try {
+
+            console.log("[RESPOND TOOL] Sending tool response...");
+
+            const responsePayload = {
+              success: true,
+              message: `Received ${extractedSponsors.length} sponsors`,
+            };
+
+            console.log("[RESPOND PAYLOAD]");
+            console.log(responsePayload);
+
+            await kaman.chat.respondToTool(
+              sessionId,
+              msg.tool.id,
+              responsePayload
+            );
+
+            console.log("[RESPOND TOOL SUCCESS]");
+
+          } catch (respondError: any) {
+
+            console.error("[RESPOND TOOL FAILED]");
+            console.error(respondError);
+
+            console.log(
+              `[RESPOND TOOL FAILED MESSAGE]: ${respondError?.message}`
+            );
+          }
+
+        } else {
+
+          console.log("[UNKNOWN TOOL]");
+          console.log(msg.tool.toolName);
+        }
+
+      } else {
+
+        console.log("[TOOL] No tool in this message");
+      }
+
+      /**
+       * ============================================================
+       * CONTENT HANDLING
+       * ============================================================
+       */
+
+      if (msg.content) {
+
+        console.log("[CONTENT DETECTED]");
+
+        console.log("[CONTENT LENGTH]", msg.content.length);
+
+        console.log("[CONTENT]");
+        console.log(msg.content);
+
+        fullResponse += msg.content;
+
+        console.log("[UPDATED fullResponse LENGTH]", fullResponse.length);
+
+      } else {
+
+        console.log("[CONTENT] No content present");
+      }
+    }
+
+    console.log("[STREAM COMPLETED]");
+
+  } catch (error: any) {
+
+    console.error("\n======================================");
+    console.error("[STREAM ERROR]");
+    console.error("======================================");
+
+    console.error(error);
+
+    console.error("[ERROR MESSAGE]", error?.message);
+  }
+
+  console.log("\n==================================================");
+  console.log("[FINAL SUMMARY]");
+  console.log("==================================================");
+
+  console.log("[TOTAL MESSAGES]", msgCount);
+  console.log("[GOT TOOL RESULT]", gotToolResult);
+  console.log("[FULL RESPONSE LENGTH]", fullResponse.length);
+
+  /**
+   * ============================================================
+   * RETURN TOOL RESULT
+   * ============================================================
+   */
+
+  if (gotToolResult && extractedSponsors.length > 0) {
+
+    console.log("[RETURN] Returning extracted sponsors");
+
+    console.log("[RETURN DATA]");
+    console.log(extractedSponsors);
+
+    return extractedSponsors;
+  }
+
+  /**
+   * ============================================================
+   * TOOL CALLED BUT EMPTY
+   * ============================================================
+   */
+
+  if (gotToolResult) {
+
+    console.log("[RETURN] Tool called but returned empty sponsors");
+
+    return [];
+  }
+
+  /**
+   * ============================================================
+   * FALLBACK TEXT PARSING
+   * ============================================================
+   */
+
+  if (fullResponse) {
+
+    console.log("[FALLBACK] Attempting text parsing");
+
+    console.log("[FULL RESPONSE]");
+    console.log(fullResponse);
+
+    try {
+
+      console.log("[REGEX] Searching for JSON array...");
+
+      const jsonMatch = fullResponse.match(/\[[\s\S]*\]/);
+
+      console.log("[JSON MATCH]");
+      console.log(jsonMatch);
+
+      if (jsonMatch) {
+
+        console.log("[JSON FOUND] Parsing...");
+
+        const parsed = JSON.parse(jsonMatch[0]);
+
+        console.log("[PARSED JSON]");
+        console.log(parsed);
+
+        console.log("[IS ARRAY]", Array.isArray(parsed));
+
+        if (Array.isArray(parsed)) {
+
+          const result = parsed
+            .filter((item: any, index: number) => {
+
+              console.log(`[FALLBACK FILTER] index=${index}`);
+              console.log(item);
+
+              return item.name && typeof item.name === "string";
+            })
+            .map((item: any, index: number) => {
+
+              console.log(`[FALLBACK MAP] index=${index}`);
+              console.log(item);
+
+              return {
                 name: item.name.trim(),
                 tier: item.tier || null,
                 logo_url: item.logo_url || null,
                 website_url: item.website_url || null,
-              }));
-            console.log(`[Scrape:Agent] Parsed ${extractedSponsors.length} sponsors from tool args`);
-          } else {
-            console.warn(`[Scrape:Agent] Tool args.sponsors is not an array:`, typeof sponsors, JSON.stringify(sponsors).substring(0, 200));
-          }
-
-          // Respond to the tool call
-          try {
-            console.log(`[Scrape:Agent] Responding to tool ${msg.tool.id}...`);
-            await kaman.chat.respondToTool(sessionId, msg.tool.id, {
-              success: true,
-              message: `Received ${extractedSponsors.length} sponsors`,
+              };
             });
-            console.log(`[Scrape:Agent] respondToTool OK`);
-          } catch (respondError: any) {
-            console.log(`[Scrape:Agent] respondToTool failed (non-critical): ${respondError?.message}`);
-          }
-        } else {
-          console.log(`[Scrape:Agent] Unknown tool: ${msg.tool.toolName}, ignoring`);
-        }
-      }
 
-      // Collect text content as fallback
-      if (msg.content) {
-        fullResponse += msg.content;
-        if (msgCount <= 3 || msg.content.length > 50) {
-          console.log(`[Scrape:Agent] msg#${msgCount} content (${msg.content.length} chars): ${msg.content.substring(0, 100)}...`);
-        }
-      }
-    }
-  } catch (error: any) {
-    console.error(`[Scrape:Agent] Stream error after ${msgCount} messages:`, error?.message || error);
-  }
+          console.log("[FALLBACK RESULT]");
+          console.log(result);
 
-  console.log(`[Scrape:Agent] Stream ended. ${msgCount} messages total | gotToolResult=${gotToolResult} | textLen=${fullResponse.length}`);
+          console.log(
+            `[FALLBACK SUCCESS] Parsed ${result.length} sponsors`
+          );
 
-  // If we got structured data from the tool, use it
-  if (gotToolResult && extractedSponsors.length > 0) {
-    console.log(`[Scrape:Agent] Returning ${extractedSponsors.length} sponsors via uiTool`);
-    return extractedSponsors;
-  }
-
-  // Also accept tool result with 0 sponsors (agent found the page but no sponsors)
-  if (gotToolResult) {
-    console.log(`[Scrape:Agent] Tool was called but returned 0 sponsors`);
-    return [];
-  }
-
-  // Fallback: try to parse JSON from the text response
-  if (fullResponse) {
-    console.log(`[Scrape:Agent] No uiTool result, falling back to text parsing (${fullResponse.length} chars)`);
-    console.log(`[Scrape:Agent] Raw text (first 500): ${fullResponse.substring(0, 500)}`);
-    try {
-      const jsonMatch = fullResponse.match(/\[[\s\S]*\]/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]);
-        if (Array.isArray(parsed)) {
-          const result = parsed
-            .filter((item: any) => item.name && typeof item.name === "string")
-            .map((item: any) => ({
-              name: item.name.trim(),
-              tier: item.tier || null,
-              logo_url: item.logo_url || null,
-              website_url: item.website_url || null,
-            }));
-          console.log(`[Scrape:Agent] Parsed ${result.length} sponsors from text fallback`);
           return result;
         }
       }
-      console.log(`[Scrape:Agent] No JSON array found in text response`);
+
+      console.log("[FALLBACK] No JSON array found");
+
     } catch (parseError: any) {
-      console.error(`[Scrape:Agent] JSON parse failed: ${parseError?.message}`);
+
+      console.error("[FALLBACK PARSE ERROR]");
+      console.error(parseError);
+
+      console.error("[PARSE ERROR MESSAGE]", parseError?.message);
     }
   }
 
-  console.log("[Scrape:Agent] No sponsors extracted from any method");
+  console.log("[FINAL RETURN] No sponsors extracted");
+
+  console.log("==================================================");
+  console.log("🏁 extractSponsorsViaAgent END");
+  console.log("==================================================\n");
+
   return [];
 }
 

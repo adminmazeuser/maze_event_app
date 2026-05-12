@@ -6,13 +6,18 @@ import { cn } from "@/lib/utils";
 
 interface TableProps extends React.HTMLAttributes<HTMLTableElement> {
   containerClassName?: string;
+  stickyHeader?: boolean;
 }
 
+const TableContext = React.createContext<{ stickyHeader: boolean }>({ stickyHeader: false });
+
 const Table = React.forwardRef<HTMLTableElement, TableProps>(
-  ({ className, containerClassName, ...props }, ref) => (
-    <div className={cn("relative w-full overflow-auto", containerClassName)}>
-      <table ref={ref} className={cn("w-full caption-bottom text-sm", className)} {...props} />
-    </div>
+  ({ className, containerClassName, stickyHeader = false, ...props }, ref) => (
+    <TableContext.Provider value={{ stickyHeader }}>
+      <div className={cn("relative w-full overflow-auto", containerClassName)}>
+        <table ref={ref} className={cn("w-full caption-bottom text-sm", className)} {...props} />
+      </div>
+    </TableContext.Provider>
   ),
 );
 Table.displayName = "Table";
@@ -48,16 +53,20 @@ const TableRow = React.forwardRef<HTMLTableRowElement, React.HTMLAttributes<HTML
 TableRow.displayName = "TableRow";
 
 const TableHead = React.forwardRef<HTMLTableCellElement, React.ThHTMLAttributes<HTMLTableCellElement>>(
-  ({ className, ...props }, ref) => (
+  ({ className, ...props }, ref) => {
+    const { stickyHeader } = React.useContext(TableContext);
+    return (
     <th
       ref={ref}
       className={cn(
         "h-12 px-4 text-left align-middle font-medium text-muted-foreground [&:has([role=checkbox])]:pr-0",
+        stickyHeader && "sticky top-0 z-10 bg-background",
         className,
       )}
       {...props}
     />
-  ),
+    );
+  },
 );
 TableHead.displayName = "TableHead";
 

@@ -9,7 +9,7 @@ import {
   tableExists,
   TABLES,
 } from "@/lib/kdl";
-import { getToken } from "@/lib/auth";
+import { getToken, getCachedKamanUser, dlog } from "@/lib/auth";
 
 const SPONSORS_TABLE = TABLES.find((t) => t.table_name === "sponsors");
 const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
@@ -47,14 +47,14 @@ type RawSponsorRow = Record<string, unknown>;
 
 export async function GET(request: NextRequest) {
   try {
-    console.log("\n================ GET SPONSORS API ================");
+    console.log("================ GET SPONSORS API ================");
 
     /**
      * ============================================================
      * STEP 1: QUERY PARAMS
      * ============================================================
      */
-    console.log("STEP 1: Parsing query params");
+    dlog("STEP 1: Parsing query params");
     const { searchParams } = new URL(request.url);
     const page = parseInt(searchParams.get("page") || "1", 10);
     const limit = parseInt(searchParams.get("limit") || "100", 10);
@@ -64,17 +64,17 @@ export async function GET(request: NextRequest) {
     const changed = searchParams.get("changed");
     const name = searchParams.get("name");
     const names = searchParams.get("names");
-    console.log({ page, limit, offset, eventId, tier, changed, name, names });
+    dlog({ page, limit, offset, eventId, tier, changed, name, names });
 
     /**
      * ============================================================
      * STEP 2: AUTH
      * ============================================================
      */
-    console.log("\nSTEP 2: Getting auth token");
+    dlog("\nSTEP 2: Getting auth token");
     const token = await getToken();
     if (!token) {
-      console.log("No token found");
+      dlog("No token found");
       return NextResponse.json(
         { error: "Authentication required" },
         { status: 401 },
@@ -86,26 +86,20 @@ export async function GET(request: NextRequest) {
      * STEP 3: RESOLVE USER + EFFECTIVE ROLE
      * ============================================================
      */
-    console.log("\nSTEP 3: Resolving user");
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let user: any;
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const kamanUser: any = await getKamanClient(token).users.getCurrentUser();
-      console.log("kamanUser:", kamanUser);
-      user = {
-        id: kamanUser?.id,
-        email: kamanUser?.email,
-        name: kamanUser?.name || "",
-        username: kamanUser?.username || "",
-        roles: Array.isArray(kamanUser?.roles) ? kamanUser.roles : [],
-        clientId: kamanUser?.clientId,
-        organizationId: kamanUser?.organizationId,
-      };
-    } catch (e) {
-      console.error("Failed to fetch user from API:", e);
-    }
-    console.log("user:", user);
+    dlog("\nSTEP 3: Resolving user");
+    const cached = await getCachedKamanUser(token);
+    const user = cached
+      ? {
+          id: cached.id,
+          email: cached.email,
+          name: cached.name || "",
+          username: cached.username || "",
+          roles: cached.roles,
+          clientId: cached.clientId,
+          organizationId: cached.organizationId,
+        }
+      : undefined;
+    dlog("user:", user);
 
     const roleNames: string[] = user?.roles?.map((r: { name: string }) => r.name) ?? [];
     const isAdmin =
@@ -113,7 +107,7 @@ export async function GET(request: NextRequest) {
       roleNames.includes("Client Administrator") ||
       roleNames.includes("Administrator");
     const effectiveRole: "admin" | "subscriber" = isAdmin ? "admin" : "subscriber";
-    console.log({ userId: user?.id, roleNames, effectiveRole });
+    dlog({ userId: user?.id, roleNames, effectiveRole });
 
     /**
      * ============================================================
@@ -121,7 +115,7 @@ export async function GET(request: NextRequest) {
      * Applied to the canonical sponsor's own fields inside the CTE.
      * ============================================================
      */
-    console.log("\nSTEP 4: Building filters");
+    dlog("\nSTEP 4: Building filters");
     const cteFilters: string[] = [];
     if (eventId) cteFilters.push(`s.event_id = ${eventId}`);
     if (tier) cteFilters.push(`s.tier = '${tier.replace(/'/g, "''")}'`);
@@ -143,7 +137,7 @@ export async function GET(request: NextRequest) {
     }
     const cteExtraWhere =
       cteFilters.length > 0 ? `AND ${cteFilters.join(" AND ")}` : "";
-    console.log("cteExtraWhere:", cteExtraWhere);
+    dlog("cteExtraWhere:", cteExtraWhere);
 
     const kaman = getKamanClient(token);
     const data: SponsorOutput[] = [];
@@ -157,7 +151,7 @@ export async function GET(request: NextRequest) {
 
     try {
       if (effectiveRole === "admin") {
-        console.log("===========================sponser admin=========================")
+        dlog("===========================sponser admin=========================");
         /**
          * ============================================================
          * STEP 5A: ADMIN — two plain queries, grouped in JS
@@ -169,7 +163,7 @@ export async function GET(request: NextRequest) {
          * JS groups Query B rows by canonical_id and attaches them.
          * ============================================================
          */
-        console.log("\nSTEP 5A: ADMIN FLOW");
+        dlog("\nSTEP 5A: ADMIN FLOW");
 
         const sponsorSQL = `
           SELECT
@@ -204,7 +198,7 @@ export async function GET(request: NextRequest) {
           ${cteExtraWhere}
         `;
 
-        console.log("Admin sponsor SQL:", sponsorSQL);
+        dlog("Admin sponsor SQL:", sponsorSQL);
 
         const [sponsorResult, countResult] = await Promise.all([
           kaman.kdl.executeSQL(sponsorSQL, KDL_LAKEHOUSE),
@@ -215,65 +209,168 @@ export async function GET(request: NextRequest) {
         total = Number(
           ((countResult.data?.[0] ?? {}) as unknown as Record<string, unknown>).total ?? 0,
         );
-        console.log("Admin sponsor rows:", sponsorRows.length, "total:", total);
+        dlog("Admin sponsor rows:", sponsorRows.length, "total:", total);
 
         if (sponsorRows.length > 0) {
-          const idList = sponsorRows.map((r) => r.id).join(",");
-
-          // Canonical's own event + events of all its aliases
-          const eventsSQL = `
-            SELECT s.id AS canonical_id,
-                   e.id AS event_id,
-                   e.name AS event_name, e.location AS event_location,
-                   e.start_date AS event_start_date, e.end_date AS event_end_date,
-                   e.sponsors_portal_link AS event_sponsors_portal_link,
-                   e.status AS event_status,
-                   NULL AS via_alias_name
-            FROM "main"."sponsors" s
-            LEFT JOIN "main"."events" e
-              ON s.event_id = e.id
-            WHERE s.id IN (${idList})
-
-            UNION ALL
-
-            SELECT sm.mapped_sponsor_id AS canonical_id,
-                   e.id AS event_id,
-                   e.name AS event_name, e.location AS event_location,
-                   e.start_date AS event_start_date, e.end_date AS event_end_date,
-                   e.sponsors_portal_link AS event_sponsors_portal_link,
-                   e.status AS event_status,
-                   ms.name AS via_alias_name
-            FROM "main"."sponsor_mappings" sm
-            INNER JOIN "main"."sponsors" ms ON ms.id = sm.received_sponsor_id
-            LEFT JOIN "main"."events" e
-              ON ms.event_id = e.id
-            WHERE sm.mapped_sponsor_id IN (${idList})
-          `;
-
-          console.log("Admin events SQL:", eventsSQL);
-          const eventsResult = await kaman.kdl.executeSQL(eventsSQL, KDL_LAKEHOUSE);
-          const eventRows = (eventsResult.data || []) as unknown as RawSponsorRow[];
-
-          // Group events by canonical_id
-          const eventsByCanonical = new Map<number, EventInfo[]>();
-          for (const row of eventRows) {
-            const cid = row.canonical_id as number;
-            if (!eventsByCanonical.has(cid)) eventsByCanonical.set(cid, []);
-            eventsByCanonical.get(cid)!.push({
-              event_id: (row.event_id as string | number) ?? null,
-              event_name: (row.event_name as string) ?? null,
-              event_location: (row.event_location as string) ?? null,
-              event_start_date: (row.event_start_date as string) ?? null,
-              event_end_date: (row.event_end_date as string) ?? null,
-              event_sponsors_portal_link: (row.event_sponsors_portal_link as string) ?? null,
-              event_status: (row.event_status as string) ?? null,
-              via_alias_name: (row.via_alias_name as string) ?? null,
-            });
+          /**
+           * STEP 5A.2: BFS walk down the mapping tree.
+           *
+           * Starting from each root canonical sponsor on this page,
+           * iteratively find every sponsor that maps into it
+           * (directly or transitively). Each descendant remembers
+           * which root canonical it belongs to so we can group later.
+           *
+           * Loop is bounded by MAX_DEPTH to defend against cycles.
+           */
+          interface AliasRow {
+            root_canonical_id: number;
+            alias_id: number;
+            alias_name: string | null;
+            alias_event_id: number | null;
+          }
+          const MAX_DEPTH = 10;
+          const aliasesByCanonical = new Map<number, AliasRow[]>();
+          const visited = new Set<number>(
+            sponsorRows.map((r) => Number(r.id)),
+          );
+          let frontier: Map<number, number> = new Map(); // alias_id → root_canonical_id
+          for (const r of sponsorRows) {
+            const rid = Number(r.id);
+            // Seed: each root canonical "owns" itself as a key in the frontier
+            frontier.set(rid, rid);
           }
 
+          for (let depth = 0; depth < MAX_DEPTH && frontier.size > 0; depth++) {
+            const frontierIds = Array.from(frontier.keys()).join(",");
+            const bfsSQL = `
+              SELECT sm.mapped_sponsor_id  AS parent_id,
+                     sm.received_sponsor_id AS alias_id,
+                     ms.name               AS alias_name,
+                     ms.event_id           AS alias_event_id
+              FROM "main"."sponsor_mappings" sm
+              INNER JOIN "main"."sponsors" ms ON ms.id = sm.received_sponsor_id
+              WHERE sm.mapped_sponsor_id IN (${frontierIds})
+            `;
+            dlog(`Admin BFS depth=${depth} SQL:`, bfsSQL);
+            const bfsResult = await kaman.kdl.executeSQL(bfsSQL, KDL_LAKEHOUSE);
+            const bfsRows = (bfsResult.data || []) as unknown as RawSponsorRow[];
+
+            const nextFrontier: Map<number, number> = new Map();
+            for (const row of bfsRows) {
+              const parentId = Number(row.parent_id);
+              const aliasId = Number(row.alias_id);
+              if (!Number.isFinite(parentId) || !Number.isFinite(aliasId)) continue;
+              if (visited.has(aliasId)) continue; // cycle / already-seen guard
+              visited.add(aliasId);
+
+              // Inherit the root from the parent
+              const rootId = frontier.get(parentId) ?? parentId;
+
+              const aliasEventIdRaw = Number(row.alias_event_id);
+              const aliasEntry: AliasRow = {
+                root_canonical_id: rootId,
+                alias_id: aliasId,
+                alias_name: (row.alias_name as string) ?? null,
+                alias_event_id: Number.isFinite(aliasEventIdRaw)
+                  ? aliasEventIdRaw
+                  : null,
+              };
+              if (!aliasesByCanonical.has(rootId)) aliasesByCanonical.set(rootId, []);
+              aliasesByCanonical.get(rootId)!.push(aliasEntry);
+
+              // This alias becomes a parent for the next BFS level
+              nextFrontier.set(aliasId, rootId);
+            }
+
+            if (depth === MAX_DEPTH - 1 && nextFrontier.size > 0) {
+              console.warn(
+                `[Sponsors GET] BFS hit MAX_DEPTH=${MAX_DEPTH}; remaining frontier=${nextFrontier.size}`,
+              );
+            }
+            frontier = nextFrontier;
+          }
+
+          /**
+           * STEP 5A.3: collect every event_id we need details for —
+           * the canonical sponsor's own event_id, plus every descendant's.
+           */
+          const eventIdSet = new Set<number>();
+          for (const r of sponsorRows) {
+            const eid = Number(r.event_id);
+            if (Number.isFinite(eid)) eventIdSet.add(eid);
+          }
+          for (const aliases of aliasesByCanonical.values()) {
+            for (const a of aliases) {
+              if (a.alias_event_id != null) eventIdSet.add(a.alias_event_id);
+            }
+          }
+
+          /**
+           * STEP 5A.4: one flat SELECT against events for every needed id.
+           * No JOINs — avoids the LEFT-JOIN miss we were seeing.
+           */
+          const eventsById = new Map<number, RawSponsorRow>();
+          if (eventIdSet.size > 0) {
+            const eventIdsCsv = Array.from(eventIdSet).join(",");
+            const eventsSQL = `
+              SELECT id, name, location, start_date, end_date,
+                     sponsors_portal_link, status
+              FROM "main"."events"
+              WHERE id IN (${eventIdsCsv})
+            `;
+            dlog("Admin events SQL:", eventsSQL);
+            const eventsResult = await kaman.kdl.executeSQL(eventsSQL, KDL_LAKEHOUSE);
+            for (const row of (eventsResult.data || []) as unknown as RawSponsorRow[]) {
+              const id = Number(row.id);
+              if (Number.isFinite(id)) eventsById.set(id, row);
+            }
+          }
+
+          /**
+           * Helper — turn an event row + the sponsor.event_id into an EventInfo.
+           * Always carries the event_id forward even if the events row is missing.
+           */
+          const toEventInfo = (
+            eventId: number | null,
+            via_alias_name: string | null,
+          ): EventInfo => {
+            const ev = eventId != null ? eventsById.get(eventId) : undefined;
+            return {
+              event_id: eventId,
+              event_name: (ev?.name as string) ?? null,
+              event_location: (ev?.location as string) ?? null,
+              event_start_date: (ev?.start_date as string) ?? null,
+              event_end_date: (ev?.end_date as string) ?? null,
+              event_sponsors_portal_link:
+                (ev?.sponsors_portal_link as string) ?? null,
+              event_status: (ev?.status as string) ?? null,
+              via_alias_name,
+            };
+          };
+
           for (const row of sponsorRows) {
+            const canonicalId = row.id as number;
+            const ownEventId = Number(row.event_id);
+            const events: EventInfo[] = [];
+
+            // Sponsor's own event
+            events.push(
+              toEventInfo(Number.isFinite(ownEventId) ? ownEventId : null, null),
+            );
+
+            // Each alias contributes its own event + the alias sponsor name
+            for (const alias of aliasesByCanonical.get(canonicalId) ?? []) {
+              const aliasEventId = Number(alias.alias_event_id);
+              events.push(
+                toEventInfo(
+                  Number.isFinite(aliasEventId) ? aliasEventId : null,
+                  (alias.alias_name as string) ?? null,
+                ),
+              );
+            }
+
             data.push({
-              id: row.id as number,
+              id: canonicalId,
               event_id: row.event_id as number,
               name: (row.name as string) ?? "",
               logo_url: (row.logo_url as string) ?? null,
@@ -285,15 +382,14 @@ export async function GET(request: NextRequest) {
               changed: (row.changed as boolean) ?? false,
               created_at: (row.created_at as string) ?? null,
               updated_at: (row.updated_at as string) ?? null,
-              events: eventsByCanonical.get(row.id as number) ?? [],
+              events,
             });
           }
         }
       } else
         {
-          console.log("==================else Block======================");
-          console.log("=========================>",user)
-          
+          dlog("==================else Block======================", user);
+
         /**
          * ============================================================
          * STEP 5B: SUBSCRIBER — flow:
@@ -305,10 +401,10 @@ export async function GET(request: NextRequest) {
          *   5. mapping_tier_name + tiers → resolve mapped tier name
          * ============================================================
          */
-        console.log("\nSTEP 5B: SUBSCRIBER FLOW");
+        dlog("\nSTEP 5B: SUBSCRIBER FLOW");
 
         if (!user?.id) {
-          console.log("Missing userId");
+          dlog("Missing userId");
           return NextResponse.json(
             { error: "Cannot determine user identity" },
             { status: 401 },
@@ -334,10 +430,8 @@ export async function GET(request: NextRequest) {
               ON sm.received_sponsor_id = s.id
           )
         `;
-      console.log("=======================subscriberCanonicalCTE====================");
-      console.log(subscriberCanonicalCTE);
-      console.log("=======================subscriberCanonicalCTE====================");
-      
+      dlog("=======================subscriberCanonicalCTE====================", subscriberCanonicalCTE);
+
         const sponsorSQL = `
           ${subscriberCanonicalCTE}
           SELECT
@@ -380,15 +474,13 @@ export async function GET(request: NextRequest) {
           kaman.kdl.executeSQL(sponsorSQL, KDL_LAKEHOUSE),
           kaman.kdl.executeSQL(countSQL, KDL_LAKEHOUSE),
         ]);
-       console.log("======================sponsorResult=====================")
-       console.log(sponsorResult)
-       console.log("======================sponsorResult=====================")
+       dlog("======================sponsorResult=====================", sponsorResult);
 
         const sponsorRows = (sponsorResult?.data || []) as unknown as RawSponsorRow[];
         total = Number(
           ((countResult?.data?.[0] ?? {}) as unknown as Record<string, unknown>).total ?? 0,
         );
-        console.log("Subscriber sponsor rows:", sponsorRows.length, "total:", total);
+        dlog("Subscriber sponsor rows:", sponsorRows.length, "total:", total);
 
         if (sponsorRows.length > 0) {
           const idList = sponsorRows.map((r) => r.id).join(",");
@@ -436,7 +528,7 @@ export async function GET(request: NextRequest) {
               AND sm.mapped_sponsor_id IN (${idList})
           `;
 
-          console.log("Subscriber events SQL:", eventsSQL);
+          dlog("Subscriber events SQL:", eventsSQL);
           const eventsResult = await kaman.kdl.executeSQL(eventsSQL, KDL_LAKEHOUSE);
           const eventRows = (eventsResult?.data || []) as unknown as RawSponsorRow[];
 
@@ -496,7 +588,7 @@ export async function GET(request: NextRequest) {
       console.error("Full query error:", queryError);
     }
 
-    console.log("\nSTEP 6: Final data length:", data.length);
+    dlog("\nSTEP 6: Final data length:", data.length);
 
     return NextResponse.json({
       data,
@@ -521,7 +613,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    console.log("===================sponsor create=================");
+    dlog("===================sponsor create=================");
 
     const body = await request.json();
 
@@ -559,9 +651,7 @@ export async function POST(request: NextRequest) {
     );
 
     const lastIdRaw = lastRow?.id;
-    console.log("=============LastIdRow==============");
-    console.log(lastIdRaw);
-    console.log("=============LastIdRow==============");
+    dlog("=============LastIdRow==============", lastIdRaw);
 
     const lastId =
       typeof lastIdRaw === "number" ? lastIdRaw : Number(lastIdRaw || 0);
@@ -569,9 +659,7 @@ export async function POST(request: NextRequest) {
     const nextId = Number.isFinite(lastId) ? lastId + 1 : 1;
 
     const now = new Date().toISOString();
-    console.log("======================body===================");
-    console.log(body);
-    console.log("======================body===================");
+    dlog("======================body===================", body);
 
     const sponsorData = {
       id: nextId,
@@ -594,7 +682,7 @@ export async function POST(request: NextRequest) {
     };
 
     const response = await insertIntoKDL(token, "sponsors", [sponsorData]);
-    console.log("===============response", response);
+    dlog("===============response", response);
 
     return NextResponse.json(sponsorData, { status: 201 });
   } catch (error) {
@@ -635,9 +723,7 @@ export async function PUT(request: NextRequest) {
       tableName: "sponsors",
       where: `id = ${body.id}`,
     });
-console.log("===============existing===============")
-console.log(existing);
-console.log("===============existing===============")
+    dlog("===============existing===============", existing);
 
 
 

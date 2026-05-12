@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useMemo, useCallback } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -99,18 +100,11 @@ const tierColors: Record<string, string> = {
 };
 
 export function AdminSponsorsView() {
-  // Data
-  const [sponsors, setSponsors] = useState<Sponsor[]>([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
 
   // Pagination
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
-  const [pagination, setPagination] = useState<PaginationData>({
-    page: 1,
-    total: 0,
-    totalPages: 0,
-  });
 
   // View & filters
   const [view, setView] = useState<"grouped" | "table">("grouped");
@@ -146,73 +140,61 @@ export function AdminSponsorsView() {
     return () => clearTimeout(timer);
   }, [sponsorDropdownSearch]);
 
-  // Load sponsors with server-side pagination + filters
-  const loadSponsors = useCallback(
-    async (currentPage: number) => {
-      setLoading(true);
-      try {
-        const params = new URLSearchParams();
-        params.append("limit", String(pageSize));
-        params.append("page", String(currentPage));
-
-        if (filterTier !== "all") {
-          params.append("tier", filterTier);
-        }
-        if (filterChanged === "changed") {
-          params.append("changed", "true");
-        } else if (filterChanged === "unchanged") {
-          params.append("changed", "false");
-        }
-        if (debouncedSearchQuery) {
-          params.append("name", debouncedSearchQuery);
-        }
-        if (selectedSponsors.length > 0) {
-          params.append("names", selectedSponsors.join(","));
-        }
-
-        const url = `/api/sponsors?${params.toString()}`;
-        const res = await fetchWithAuth(url);
-
-        if (res.ok) {
-          const data = await res.json();
-          const total = data.pagination?.total ?? 0;
-          const limit = data.pagination?.limit ?? pageSize;
-          const totalPages = total > 0 ? Math.ceil(total / limit) : 0;
-
-          setSponsors(data.data || []);
-          setPagination({
-            page: data.pagination?.page ?? 1,
-            total,
-            totalPages,
-          });
-          setPage(currentPage);
-        } else {
-          setSponsors([]);
-          setPagination({ page: 1, total: 0, totalPages: 0 });
-        }
-      } catch (error) {
-        console.error("Failed to load sponsors:", error);
-        setSponsors([]);
-        setPagination({ page: 1, total: 0, totalPages: 0 });
-      } finally {
-        setLoading(false);
-      }
-    },
-    [filterTier, filterChanged, pageSize, debouncedSearchQuery, selectedSponsors],
-  );
-
-  // Load on mount and reload when filters change
+  // Reset back to page 1 whenever the active filter set changes.
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    loadSponsors(1);
+    setPage(1);
+  }, [filterTier, filterChanged, debouncedSearchQuery, selectedSponsors, pageSize]);
+
+  const sponsorsQueryString = useMemo(() => {
+    const params = new URLSearchParams();
+    params.append("limit", String(pageSize));
+    params.append("page", String(page));
+    if (filterTier !== "all") params.append("tier", filterTier);
+    if (filterChanged === "changed") params.append("changed", "true");
+    else if (filterChanged === "unchanged") params.append("changed", "false");
+    if (debouncedSearchQuery) params.append("name", debouncedSearchQuery);
+    if (selectedSponsors.length > 0)
+      params.append("names", selectedSponsors.join(","));
+    return params.toString();
   }, [
-    loadSponsors,
+    page,
+    pageSize,
     filterTier,
     filterChanged,
-    pageSize,
     debouncedSearchQuery,
     selectedSponsors,
   ]);
+
+  const sponsorsQueryKey = useMemo(
+    () => ["sponsors", sponsorsQueryString],
+    [sponsorsQueryString],
+  );
+
+  const { data: sponsorsData, isLoading: loading } = useQuery({
+    queryKey: sponsorsQueryKey,
+    queryFn: async () => {
+      const res = await fetchWithAuth(`/api/sponsors?${sponsorsQueryString}`);
+      if (!res.ok) {
+        return { data: [], pagination: { page: 1, total: 0, limit: pageSize } };
+      }
+      return res.json();
+    },
+    placeholderData: (prev) => prev,
+  });
+
+  const sponsors: Sponsor[] = sponsorsData?.data || [];
+  const paginationTotal = sponsorsData?.pagination?.total ?? 0;
+  const paginationLimit = sponsorsData?.pagination?.limit ?? pageSize;
+  const pagination: PaginationData = {
+    page: sponsorsData?.pagination?.page ?? page,
+    total: paginationTotal,
+    totalPages:
+      paginationTotal > 0 ? Math.ceil(paginationTotal / paginationLimit) : 0,
+  };
+
+  const invalidateSponsors = () =>
+    queryClient.invalidateQueries({ queryKey: ["sponsors"] });
 
   // Paginated loader for the multi-select dropdown options.
   // `reset` = true clears existing options and starts from page 1 (used when
@@ -304,7 +286,7 @@ export function AdminSponsorsView() {
   }, [sponsors]);
 
   const handlePageChange = (newPage: number) => {
-    loadSponsors(newPage);
+    setPage(newPage);
   };
 
   // Toggle auto_refresh for a sponsor
@@ -454,7 +436,7 @@ export function AdminSponsorsView() {
             `Merged "${mergingSponsor.name}" into "${targetSponsor.name}"`,
         );
         closeMergeModal();
-        loadSponsors(page);
+        invalidateSponsors();
         return;
       }
 
@@ -519,7 +501,7 @@ export function AdminSponsorsView() {
 
       if (res.ok) {
         closeEditModal();
-        loadSponsors(page);
+        invalidateSponsors();
       } else {
         const err = await res.json();
         console.error("Edit failed:", err);
@@ -531,19 +513,25 @@ export function AdminSponsorsView() {
     }
   };
 
+  const patchAutoRefreshInCache = (sponsorId: number, value: boolean) => {
+    queryClient.setQueryData(sponsorsQueryKey, (old: any) => {
+      if (!old?.data) return old;
+      return {
+        ...old,
+        data: old.data.map((sp: Sponsor) =>
+          sp.id === sponsorId ? { ...sp, auto_refresh: value } : sp,
+        ),
+      };
+    });
+  };
+
   const handleToggleAutoRefresh = async (
     sponsorId: number,
     currentValue: boolean,
   ) => {
     setTogglingId(sponsorId);
     const newValue = !currentValue;
-
-    // Optimistic update
-    setSponsors((prev) =>
-      prev.map((sp) =>
-        sp.id === sponsorId ? { ...sp, auto_refresh: newValue } : sp,
-      ),
-    );
+    patchAutoRefreshInCache(sponsorId, newValue);
 
     try {
       const res = await fetchWithAuth("/api/sponsors", {
@@ -553,22 +541,12 @@ export function AdminSponsorsView() {
       });
 
       if (!res.ok) {
-        // Revert on failure
-        setSponsors((prev) =>
-          prev.map((sp) =>
-            sp.id === sponsorId ? { ...sp, auto_refresh: currentValue } : sp,
-          ),
-        );
+        patchAutoRefreshInCache(sponsorId, currentValue);
         const error = await res.json();
         console.error("Failed to toggle auto_refresh:", error);
       }
     } catch (error) {
-      // Revert on error
-      setSponsors((prev) =>
-        prev.map((sp) =>
-          sp.id === sponsorId ? { ...sp, auto_refresh: currentValue } : sp,
-        ),
-      );
+      patchAutoRefreshInCache(sponsorId, currentValue);
       console.error("Failed to toggle auto_refresh:", error);
     } finally {
       setTogglingId(null);
@@ -612,7 +590,7 @@ export function AdminSponsorsView() {
 
       {/* Scrollable content area */}
       <div className="flex-1 min-h-0 overflow-hidden px-6 py-4">
-        <div className="h-full overflow-y-auto">
+        <div className="h-full overflow-y-auto snap-y snap-mandatory scroll-smooth">
         
 
           {/* Grouped View */}
@@ -649,7 +627,7 @@ export function AdminSponsorsView() {
                         ];
                   const mergedCount = sponsor.merged_count ?? 0;
                   return (
-                    <Card key={sponsor.id} className={cn("border")}>
+                    <Card key={sponsor.id} className={cn("border snap-start scroll-mt-2")}>
                       <CardContent className="pt-4 pb-4">
                         <div className="space-y-4">
                           <div className="flex items-start gap-2">
@@ -710,7 +688,7 @@ export function AdminSponsorsView() {
                             </div>
 
                             <div className="flex flex-wrap gap-2 items-end">
-                              <Button
+                              {/* <Button
                                 variant="secondary"
                                 size="sm"
                                 className="text-xs border"
@@ -733,7 +711,7 @@ export function AdminSponsorsView() {
                                     Auto-refresh On
                                   </>
                                 )}
-                              </Button>
+                              </Button> */}
                               <Button
                                 variant="secondary"
                                 size="sm"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Bell, Calendar, MapPin, Settings, User } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,10 +56,15 @@ interface EventSummary {
 export default function ProfilePage() {
   const [me, setMe] = useState<MeUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
 
   // Editable fields seeded from /api/auth/me
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
+  const [initialProfile, setInitialProfile] = useState({
+    displayName: "",
+    email: "",
+  });
 
   // Future alert preferences — wired up locally for now
   const [emailAlerts, setEmailAlerts] = useState(false);
@@ -79,6 +84,10 @@ export default function ProfilePage() {
         setMe(u);
         setDisplayName(u.name || "");
         setEmail(u.email || "");
+        setInitialProfile({
+          displayName: u.name || "",
+          email: u.email || "",
+        });
       } catch (err) {
         console.error("Failed to fetch profile", err);
       } finally {
@@ -127,8 +136,56 @@ export default function ProfilePage() {
     fetchSubscribed();
   }, [me, isAdmin]);
 
-  const handleSaveChanges = () => {
-    // TODO: persist displayName / email via API
+  const isProfileDirty = useMemo(() => {
+    return (
+      displayName.trim() !== initialProfile.displayName.trim() ||
+      email.trim() !== initialProfile.email.trim()
+    );
+  }, [displayName, email, initialProfile.displayName, initialProfile.email]);
+
+  const handleSaveChanges = async () => {
+    if (!me) return;
+    if (!isProfileDirty) return;
+
+    setSaving(true);
+    try {
+      const payload = {
+        id: me.id,
+        email: email.trim(),
+        username: displayName.trim(),
+        user_fields: [],
+      };
+
+      const res = await fetch(`/api/auth/users/${encodeURIComponent(me.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        console.error("Failed to update profile:", err);
+        return;
+      }
+
+      setMe((prev) =>
+        prev
+          ? {
+              ...prev,
+              name: payload.username,
+              email: payload.email,
+            }
+          : prev,
+      );
+      setInitialProfile({
+        displayName: payload.username,
+        email: payload.email,
+      });
+    } catch (err) {
+      console.error("Failed to update profile", err);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleSaveAlertPreferences = () => {
@@ -208,8 +265,9 @@ export default function ProfilePage() {
               <Button
                 onClick={handleSaveChanges}
                 className="bg-blue-600 hover:bg-blue-700 text-white"
+                disabled={!isProfileDirty || saving}
               >
-                Save Changes
+                {saving ? "Saving..." : "Save Changes"}
               </Button>
             </div>
           </Card>
