@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Calendar, Users, Bell } from "lucide-react";
+import { Calendar, Users, Bell, CreditCard, AlertTriangle, Star, Clock } from "lucide-react";
 import { getUserFromCookie } from "@/lib/getUserFromCookie";
 import { fetchWithAuth } from "@/lib/utils";
 
@@ -36,6 +36,7 @@ export default function SubscriberDashboard() {
 
     load();
   }, []);
+console.log(stats,"==========>>>>");
 
   // fetch recent scrape logs and derive latest per tracked event
   useEffect(() => {
@@ -160,6 +161,12 @@ export default function SubscriberDashboard() {
   const eventsTracked = trackedEventNames.length;
   const sponsorsVisible = sponsorsVisibleCount ?? 0;
   const recentChanges = recentChangesCount ?? 0;
+  const trackedIdsFromStats: string[] = (stats?.trackedEventIds || []).map((id: any) => String(id));
+  const activeTrackedCount = Array.isArray(stats?.events)
+    ? stats.events.filter(
+        (e: any) => trackedIdsFromStats.includes(String(e.id)) && String(e.status || "").toLowerCase() === "active",
+      ).length
+    : 0;
 
   return (
     <div className="p-6">
@@ -172,7 +179,11 @@ export default function SubscriberDashboard() {
             Here's what's happening with your tracked events and sponsors.
           </p>
         </div>
-        <Button onClick={() => {}} className="text-base font-bold">
+        <Button
+          onClick={() => router.push("/dashboard/subscribe")}
+          className="text-base font-bold"
+        >
+          <Star className="h-4 w-4 mr-2" />
           Upgrade Plan
         </Button>
       </div>
@@ -180,51 +191,82 @@ export default function SubscriberDashboard() {
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
         <Card>
           <CardContent className="mt-2">
-            <p className="text-xs text-muted-foreground">Your Plan</p>
-            <div className="text-lg font-semibold mt-2">{plan}</div>
-            <p className="text-xs text-muted-foreground mt-1">
-              Free events only
-            </p>
+            <div className="flex items-start justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground">Your Plan</p>
+                <div className="text-lg font-semibold mt-2">{plan}</div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Free events only
+                </p>
+              </div>
+              <CreditCard className="h-5 w-5 text-primary" />
+            </div>
           </CardContent>
         </Card>
 
         <Card>
           <CardContent className="mt-2">
-            <p className="text-xs text-muted-foreground">Events Tracked</p>
-            <div className="text-lg font-semibold mt-2">{eventsTracked}</div>
-            <p className="text-xs text-muted-foreground mt-1">
-              {stats?.activeEvents ?? 0} currently active
-            </p>
+            <div className="flex items-start justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground">Events Tracked</p>
+                <div className="text-lg font-semibold mt-2">
+                  {eventsTracked}
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  {activeTrackedCount} currently active
+                </p>
+              </div>
+              <Calendar className="h-5 w-5 text-primary" />
+            </div>
           </CardContent>
         </Card>
 
         <Card>
           <CardContent className="mt-2">
-            <p className="text-xs text-muted-foreground">Sponsors Visible</p>
-            <div className="text-lg font-semibold mt-2">{sponsorsVisible}</div>
-            <p className="text-xs text-muted-foreground mt-1">
-              {sponsorsVisible} total across events
-            </p>
+            <div className="flex items-start justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground">
+                  Sponsors Visible
+                </p>
+                <div className="text-lg font-semibold mt-2">
+                  {sponsorsVisible}
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  {sponsorsVisible} total across events
+                </p>
+              </div>
+              <Users className="h-5 w-5 text-primary" />
+            </div>
           </CardContent>
         </Card>
 
         <Card>
           <CardContent className="mt-2">
-            <p className="text-xs text-muted-foreground">Recent Changes</p>
-            <div className="text-lg font-semibold mt-2">{recentChanges}</div>
-            <p className="text-xs text-muted-foreground mt-1">
-              Review updates below
-            </p>
+            <div className="flex items-start justify-between">
+              <div>
+                <p className="text-xs text-muted-foreground">Recent Changes</p>
+                <div className="text-lg font-semibold mt-2">
+                  {recentChanges}
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Review updates below
+                </p>
+              </div>
+              <AlertTriangle className="h-5 w-5 text-red-600" />
+            </div>
           </CardContent>
         </Card>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card>
-          <CardHeader className="flex flex-row justify-between">
-            {/* <div className="flex  items-center  whitespace-nowrap"> */}
-            <CardTitle className="m-0">Your Events</CardTitle>
-            {/* </div> */}
+          <CardHeader className="flex flex-row items-center justify-between py-1">
+            <CardTitle className="text-sm leading-none">
+              <div className="flex items-center gap-2">
+                <Calendar className="h-4 w-4 text-primary" />
+                <span>Your Events</span>
+              </div>
+            </CardTitle>
             <div className="flex items-center">
               <Button
                 variant="ghost"
@@ -325,8 +367,13 @@ export default function SubscriberDashboard() {
         </Card>
 
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle>Recent Sponsor Changes</CardTitle>
+          <CardHeader className="flex flex-row items-center justify-between py-1">
+            <CardTitle className="text-sm leading-none">
+              <div className="flex items-center gap-2">
+                <Bell className="h-4 w-4 text-primary" />
+                <span>Recent Sponsor Changes</span>
+              </div>
+            </CardTitle>
             <div>
               <Button
                 variant="ghost"
@@ -397,7 +444,12 @@ export default function SubscriberDashboard() {
       <div className="mt-6">
         <Card>
           <CardHeader>
-            <CardTitle>Refresh Activity</CardTitle>
+            <CardTitle className="text-base">
+              <div className="flex items-center gap-2">
+                <Clock className="h-4 w-4 text-primary" />
+                <span>Refresh Activity</span>
+              </div>
+            </CardTitle>
           </CardHeader>
           <CardContent>
             {scrapeItems.length === 0 ? (
