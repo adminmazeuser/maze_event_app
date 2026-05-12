@@ -102,14 +102,14 @@ export function EventsTable({
               ) : events.length === 0 ? (
                 <EmptyState />
               ) : (
-                events.map((event) => {
+                events.map((event, idx) => {
                   const isUserEvent = !!event.isSubscribe;
                   const isChecked = selected.has(event.id);
                   const willRemove = isUserEvent && !isChecked;
 
                   return (
                     <TableRow
-                      key={event.id}
+                      key={event.id ?? `row-${idx}`}
                       className={cn(
                         "transition-colors",
                         isChecked && !isUserEvent && "bg-blue-50/50 hover:bg-blue-50/70",

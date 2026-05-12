@@ -5,14 +5,6 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import {
   Select,
   SelectContent,
   SelectItem,
@@ -20,7 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { fetchWithAuth } from "@/lib/utils";
-import { CalendarCheck2, Loader2, Search, X, AlertCircle } from "lucide-react";
+import { CalendarCheck2, Loader2, Search, X } from "lucide-react";
 import { getUserFromCookie } from "@/lib/getUserFromCookie";
 import { ViewToggle } from "@/components/events/ViewToggle";
 import { EventsTable } from "@/components/events/EventsTable";
@@ -43,12 +35,6 @@ export default function SubscribePage() {
   const [selected, setSelected] = useState<Set<string | number>>(new Set());
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-
-  // Confirmation modal
-  const [pendingEventId, setPendingEventId] = useState<string | number | null>(
-    null,
-  );
-  const [isAdding, setIsAdding] = useState(true);
 
   // Filters
   const [search, setSearch] = useState("");
@@ -118,34 +104,16 @@ export default function SubscribePage() {
   }, [loadEvents, page]);
 
   const handleCheck = (id: string | number) => {
-    const isCurrentlySelected = selected.has(id);
-    setPendingEventId(id);
-    setIsAdding(!isCurrentlySelected);
-  };
-
-  const handleConfirmSubscription = () => {
-    if (pendingEventId === null) return;
-
     setSelected((prev) => {
       const next = new Set(prev);
-      if (next.has(pendingEventId)) {
-        next.delete(pendingEventId);
+      if (next.has(id)) {
+        next.delete(id);
       } else {
-        next.add(pendingEventId);
+        next.add(id);
       }
       return next;
     });
-
-    setPendingEventId(null);
   };
-
-  const handleCancelSubscription = () => {
-    setPendingEventId(null);
-  };
-
-  const pendingEvent = pendingEventId
-    ? events.find((e) => e.id === pendingEventId)
-    : null;
 
   const filteredEvents = useMemo(() => events, [events]);
 
@@ -452,63 +420,6 @@ export default function SubscribePage() {
         )}
       </div>
 
-      <AlertDialog
-        open={pendingEventId !== null}
-        onOpenChange={(open) => {
-          if (!open) handleCancelSubscription();
-        }}
-      >
-        <AlertDialogContent>
-          <div className="flex gap-3">
-            <AlertCircle className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
-            <div className="flex-1">
-              <AlertDialogTitle className="text-base">
-                {isAdding
-                  ? "Confirm Event Subscription"
-                  : "Confirm Unsubscribe"}
-              </AlertDialogTitle>
-              <AlertDialogDescription className="mt-3 text-sm">
-                {isAdding ? (
-                  <span className="font-medium text-foreground mb-2 break-words whitespace-normal block">
-                    Are you sure you want to track{" "}
-                    <span className="font-semibold break-words">
-                      {pendingEvent?.name}?
-                    </span>
-                  </span>
-                ) : (
-                  <>
-                    <span className="font-medium text-foreground mb-2 block">
-                      Are you sure you want to untrack{" "}
-                      <span className="font-semibold">
-                        {pendingEvent?.name}
-                      </span>
-                      ?
-                    </span>
-                    <span className="text-xs text-muted-foreground block">
-                      You can re-add this event to your tracking list anytime.
-                    </span>
-                  </>
-                )}
-              </AlertDialogDescription>
-            </div>
-          </div>
-          <div className="mt-6 flex justify-end gap-3">
-            <AlertDialogCancel onClick={handleCancelSubscription}>
-              Cancel
-            </AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleConfirmSubscription}
-              className={
-                isAdding
-                  ? "bg-blue-600 hover:bg-blue-700"
-                  : "bg-red-600 hover:bg-red-700"
-              }
-            >
-              {isAdding ? "Yes, Subscribe" : "Yes, Unsubscribe"}
-            </AlertDialogAction>
-          </div>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }
