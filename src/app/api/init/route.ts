@@ -10,7 +10,6 @@ import { getKamanClient } from "@/lib/kaman";
  * Initialize ShipGPT application
  * - Creates KDL tables if they don't exist
  */
-const kamanToken = process.env.KAMAN_API_KEY;
 export async function POST(request: NextRequest) {
   try {
     //  const kaman: any = getKamanClient(kamanToken);

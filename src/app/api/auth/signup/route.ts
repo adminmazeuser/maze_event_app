@@ -9,7 +9,7 @@ function isValidEmail(email: string): boolean {
 export async function POST(request: NextRequest) {
   try {
     const kamanToken = process.env.KAMAN_API_KEY;
-
+    const inviteUrl = process.env.INVITE_USER_URL || "https://kaman.ai/api/auth/auth/invite-user";
     const kaman: any = getKamanClient(kamanToken);
 
     const body = await request.json();
@@ -38,7 +38,7 @@ export async function POST(request: NextRequest) {
 console.log(signupPayload,"==================sign payload.");
 
     const signupResponse = await axios.post(
-      "https://kaman.in/api/auth/auth/invite-user",
+      inviteUrl,
       signupPayload,
       {
         headers: {

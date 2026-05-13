@@ -7,7 +7,7 @@
 
 import { getKamanClient } from "./kaman";
 
-const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "maze_events";
+const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 
 interface ColumnDefinition {
   name: string;
@@ -131,7 +131,7 @@ export const TABLES: TableDefinition[] = [
         description: "Link to the sponsors portal",
       },
       {
-        name: "is_free",
+        name: "isFree",
         type: "BOOLEAN",
         nullable: true,
         description: "Event type (Free, Paid)",
@@ -197,35 +197,36 @@ export const TABLES: TableDefinition[] = [
         nullable: false,
         description: "Whether sponsor data changed on last scrape",
       },
-          {
+      {
         name: "linkdinUrl",
         type: "VARCHAR",
         nullable: true,
         description: "Sponsor website URL",
       },
-       {
+      {
         name: "contactEmail",
         type: "VARCHAR",
         nullable: true,
         description: "Sponsor contact email",
       },
-       {
+      {
         name: "auto_refresh",
         type: "BOOLEAN",
         nullable: true,
         description: "Sponsor Auto Refresh",
       },
-       {
+      {
         name: "description",
         type: "TEXT",
         nullable: true,
         description: "Sponsor description / write-up",
       },
-       {
+      {
         name: "mapped_sponsor_name",
         type: "VARCHAR",
         nullable: true,
-        description: "Mapped sponsor name from sponsor_mappings (for reference)",
+        description:
+          "Mapped sponsor name from sponsor_mappings (for reference)",
       },
       {
         name: "created_at",
@@ -374,7 +375,8 @@ export const TABLES: TableDefinition[] = [
   {
     schema_name: "main",
     table_name: "tiers",
-    table_description: "Canonical sponsor tier definitions with monetary values",
+    table_description:
+      "Canonical sponsor tier definitions with monetary values",
     columns: [
       {
         name: "id",
@@ -410,8 +412,9 @@ export const TABLES: TableDefinition[] = [
   },
   {
     schema_name: "main",
-    table_name: "mapping_tier_name",
-    table_description: "Maps raw sponsor tier names (from scraped events) to canonical tiers",
+    table_name: "mapping_tier",
+    table_description:
+      "Maps raw sponsor tier names (from scraped events) to canonical tiers",
     columns: [
       {
         name: "id",
@@ -442,7 +445,8 @@ export const TABLES: TableDefinition[] = [
   {
     schema_name: "main",
     table_name: "sponsor_mappings",
-    table_description: "Maps duplicate sponsor records to a canonical sponsor record",
+    table_description:
+      "Maps duplicate sponsor records to a canonical sponsor record",
     columns: [
       {
         name: "id",
@@ -529,6 +533,7 @@ async function getExistingColumns(
 ): Promise<ExistingColumn[]> {
   const kaman = getKamanClient(token);
   const table = await kaman.kdl.getTable(KDL_LAKEHOUSE, schemaName, tableName);
+
   return (table.columns || []).map((col) => ({
     name: col.name,
     type: col.type,
@@ -548,6 +553,7 @@ export async function syncTableSchema(
 ): Promise<boolean> {
   try {
     const kaman = getKamanClient(token);
+
     const existingColumns = await getExistingColumns(
       token,
       table.schema_name,
@@ -624,9 +630,12 @@ export async function tableExists(
   tableName: string,
 ): Promise<boolean> {
   try {
+
     const kaman = getKamanClient(token);
+
     const tables = await kaman.kdl.listTables(KDL_LAKEHOUSE, schemaName);
-    return tables.some((t) => t.name === tableName);
+
+    return tables.some((t: any) => t.table_name === tableName);
   } catch (error) {
     console.log(
       `[KDL] Could not check table existence for ${schemaName}.${tableName}:`,
@@ -788,7 +797,7 @@ export async function insertIntoKDL(
   schemaName: string = "main",
 ): Promise<boolean> {
   if (data.length === 0) return true;
-  const baseUrl = process.env.KAMAN_API_URL || "https://kaman.in";
+  const baseUrl = process.env.KAMAN_API_URL || "https://kaman.ai";
   console.log(
     `[KDL] insertIntoKDL: ${data.length} row(s) into ${schemaName}.${tableName} | lakehouse=${KDL_LAKEHOUSE} | baseUrl=${baseUrl} | token=${token ? token.substring(0, 8) + "..." : "none"}`,
   );
@@ -800,15 +809,16 @@ export async function insertIntoKDL(
     const row = data[i];
     const columns = Object.keys(row);
     const values = columns.map((col) => formatSQLValue(row[col]));
-    const sql = `INSERT INTO "${schemaName}"."${tableName}" ("${columns.join('", "')}") VALUES (${values.join(", ")})`;
+    const sql = `INSERT INTO "${schemaName}"."${tableName}" ("${columns.join('", "')}") VALUES (${values.join(", ")});`;
+    console.log("====================SQL===========================");
+    console.log(sql);
+    console.log("====================SQL===========================");
 
     try {
       console.log(
         `[KDL] INSERT [${i + 1}/${data.length}] ${tableName}: ${sql.substring(0, 200)}...`,
       );
-    const executeResponse =   await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
-    console.log("executeResponse===============>",executeResponse);
-    
+      await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
       successCount++;
       console.log(`[KDL] INSERT [${i + 1}/${data.length}] ${tableName}: OK`);
     } catch (error: any) {
@@ -841,7 +851,7 @@ export async function upsertIntoKDL(
   whereClause: string,
   schemaName: string = "main",
 ): Promise<boolean> {
-  const baseUrl = process.env.KAMAN_API_URL || "https://kaman.in";
+  const baseUrl = process.env.KAMAN_API_URL || "https://kaman.ai";
   console.log(
     `[KDL] upsertIntoKDL: ${schemaName}.${tableName} WHERE ${whereClause} | baseUrl=${baseUrl}`,
   );

@@ -29,7 +29,7 @@ function AuthPageInner() {
 
   useEffect(() => {
     if (isExpired) {
-      toast.error("Your session has expired. Please sign in again.");
+      // toast.error("Your session has expired. Please sign in again.");
     }
   }, [isExpired]);
 

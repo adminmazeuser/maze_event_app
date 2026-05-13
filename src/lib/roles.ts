@@ -14,8 +14,9 @@ export interface Role {
 
 export async function fetchRoles(token: string): Promise<Role[]> {
   try {
+    const organizationId = process.env.ORGANIZATION_ID;
     const response = await axios.get(
-      "https://kaman.in/api/auth/auth/organizations/17/roles",
+      `https://kaman.ai/api/auth/auth/organizations/${organizationId}/roles`,
       {
         headers: {
           Authorization: `Bearer ${token}`,

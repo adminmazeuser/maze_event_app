@@ -17,6 +17,7 @@ export async function POST(request: NextRequest) {
   try {
     const { email, password, clientId } = await request.json();
     const kamanToken = process.env.KAMAN_API_KEY;
+    const organizationName = process.env.ORGANIZATION_NAME || "Maze Events";
     if (!email || !password) {
       return NextResponse.json(
         { error: "Email and password are required" },
@@ -56,7 +57,7 @@ export async function POST(request: NextRequest) {
     if (!clientId) {
       try {
         const verifyResult = await kaman.users.verifyEmail(email);
-
+          console.log("================verifyResult   ==================",verifyResult);
         if (!verifyResult.exists) {
           return NextResponse.json(
             { error: "User not found" },
@@ -69,7 +70,7 @@ export async function POST(request: NextRequest) {
           verifyResult.organizations.length > 0
         ) {
           const mazeOrganization = verifyResult.organizations.find(
-            (org: any) => org.name === "Maze Event",
+            (org: any) => org.name === organizationName,
           );
           console.log("==============mazeOrganization", mazeOrganization);
 

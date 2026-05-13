@@ -631,7 +631,7 @@ export async function POST(request: NextRequest) {
       const result = await insertIntoKDL(token, "events", [valueData]);
       console.log(" Insert result:", result);
 
-      return NextResponse.json(valueData, { status: 201 });
+      return NextResponse.json({valueData:valueData,insertResult:result}, { status: 201 });
     } catch (error) {
       console.error("[User] KDL insert error:", error);
       return NextResponse.json(

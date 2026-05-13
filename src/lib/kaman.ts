@@ -8,7 +8,14 @@ let sharedConnector: KamanConnector | null = null;
  * Otherwise, returns a shared instance using the API key for server-side operations.
  */
 export function getKamanClient(token?: string): KamanConnector {
-  const baseUrl = process.env.KAMAN_API_URL || 'https://kaman.in';
+  const rawBaseUrl = process.env.KAMAN_API_URL;
+  // `KAMAN_API_URL` should point at the Kaman backend (e.g. https://kaman.ai).
+  // In some local setups it can be misconfigured to this Next.js app URL
+  // (or a relative path), which breaks server-to-server calls.
+  const baseUrl =
+    rawBaseUrl && /^https?:\/\//i.test(rawBaseUrl)
+      ? rawBaseUrl
+      : 'https://kaman.ai';
   const apiKey = process.env.KAMAN_API_KEY;
 
   if (token) {

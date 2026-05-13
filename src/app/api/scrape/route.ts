@@ -9,7 +9,7 @@ import {
 } from "@/lib/kdl";
 
 const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
-const SCRAPE_EXPERT_ID = process.env.SCRAPE_EXPERT_ID || "1031_0";
+const SCRAPE_EXPERT_ID = process.env.SCRAPE_EXPERT_ID || "941_0";
 
 interface ExtractedSponsor {
   name: string;
@@ -93,102 +93,397 @@ async function execSQL(kaman: any, sql: string): Promise<boolean> {
   }
 }
 
+// export async function POST(request: NextRequest) {
+//   try {
+//     const token = await getToken();
+//     if (!token) {
+//       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+//     }
+
+//     const { event_id } = await request.json();
+//     if (!event_id) {
+//       return NextResponse.json({ error: "event_id is required" }, { status: 400 });
+//     }
+
+//     const baseUrl = process.env.KAMAN_API_URL || 'https://kaman.ai';
+//     console.log(`[Scrape] === START === event_id=${event_id} | lakehouse=${KDL_LAKEHOUSE} | baseUrl=${baseUrl} | token=${token.substring(0, 8)}...`);
+
+//     // Single kaman instance for ALL operations (avoids creating multiple clients)
+//     const kaman = getKamanClient(token);
+
+//     // Fetch the event
+//     console.log(`[Scrape] Fetching event ${event_id}...`);
+//     const eventResult = await kaman.kdl.query({
+//       lakeName: KDL_LAKEHOUSE,
+//       schemaName: "main",
+//       tableName: "events",
+//       where: `id = ${event_id}`,
+//     });
+
+//     if (!eventResult.data || eventResult.data.length === 0) {
+//       console.log(`[Scrape] Event ${event_id} not found`);
+//       return NextResponse.json({ error: "Event not found" }, { status: 404 });
+//     }
+
+//     const event = eventResult.data[0] as any;
+//     const sponsorUrl = event.sponsors_portal_link;
+//     console.log(`[Scrape] Event: "${event.name}" | portal: ${sponsorUrl}`);
+
+//     if (!sponsorUrl) {
+//       return NextResponse.json({ error: "Event has no sponsors portal link configured" }, { status: 400 });
+//     }
+
+//     // Ensure tables exist
+//     for (const tableName of ["sponsors", "scrape_logs"]) {
+//       const exists = await tableExists(token, "main", tableName);
+//       console.log(`[Scrape] Table ${tableName} exists: ${exists}`);
+//       if (!exists) {
+//         const tableDef = TABLES.find((t) => t.table_name === tableName);
+//         if (tableDef) {
+//           await createTable(token, tableDef);
+//           console.log(`[Scrape] Created table: ${tableName}`);
+//         }
+//       }
+//     }
+
+//     // Fetch existing sponsors for this event
+//     console.log(`[Scrape] Fetching existing sponsors for event ${event_id}...`);
+//     const existingResult = await kaman.kdl.query({
+//       lakeName: KDL_LAKEHOUSE,
+//       schemaName: "main",
+//       tableName: "sponsors",
+//       where: `event_id = ${event_id}`,
+//     });
+//     const existingSponsors: ExistingSponsor[] = (existingResult.data || []) as any[];
+//     console.log(`[Scrape] Found ${existingSponsors.length} existing sponsors`);
+
+//     // Extract sponsors using Kaman agent
+//     console.log(`[Scrape] Starting agent extraction via expert ${SCRAPE_EXPERT_ID}...`);
+//     const extractedSponsors = await extractSponsorsViaAgent(kaman, sponsorUrl);
+//     console.log(`[Scrape] Agent extracted ${extractedSponsors.length} sponsors: ${extractedSponsors.map(s => s.name).join(', ') || 'none'}`);
+
+//     const now = new Date().toISOString();
+
+//     if (extractedSponsors.length === 0) {
+//       console.log(`[Scrape] No sponsors extracted — saving scrape log only`);
+//       await saveScrapeLog(kaman, event_id, now, false, "No sponsors found on the page.", 0);
+//       return NextResponse.json({
+//         sponsors: existingSponsors,
+//         changes: { added: 0, modified: 0, removed: 0 },
+//       });
+//     }
+
+//     // === SAVE SPONSORS: Delete old + Insert fresh (single kaman instance) ===
+//     // This is more reliable than individual upserts which each create new connections
+//     const existingByName = new Map(existingSponsors.map((s) => [s.name.toLowerCase(), s]));
+//     let addedCount = 0;
+//     let modifiedCount = 0;
+//     const addedNames: string[] = [];
+//     const modifiedNames: string[] = [];
+
+//     // Step 1: Delete all existing sponsors for this event
+//     if (existingSponsors.length > 0) {
+//       console.log(`[Scrape] Deleting ${existingSponsors.length} existing sponsors for event ${event_id}...`);
+//       await execSQL(kaman, `DELETE FROM "main"."sponsors" WHERE event_id = ${event_id}`);
+//     }
+
+//     // Step 2: Get next ID base
+//     let nextId = 1;
+//     try {
+//       const lastRow = await kaman.kdl.query({
+//         lakeName: KDL_LAKEHOUSE,
+//         schemaName: "main",
+//         tableName: "sponsors",
+//         orderBy: "id DESC",
+//         limit: 1,
+//       });
+//       if (lastRow.data && lastRow.data.length > 0) {
+//         const lastId = Number((lastRow.data[0] as any)?.id || 0);
+//         nextId = lastId + 1;
+//       }
+//     } catch {
+//       console.log(`[Scrape] Could not get last sponsor ID, starting at 1`);
+//     }
+//     console.log(`[Scrape] Starting sponsor ID: ${nextId}`);
+
+//     // Step 3: Insert all extracted sponsors one by one (reusing single kaman instance)
+//     let insertSuccessCount = 0;
+//     for (let i = 0; i < extractedSponsors.length; i++) {
+//       const sp = extractedSponsors[i];
+//       const existing = existingByName.get(sp.name.toLowerCase());
+//       const isNew = !existing;
+//       const hasChanges = existing ? (
+//         (sp.tier || null) !== (existing.tier || null) ||
+//         (sp.logo_url || null) !== (existing.logo_url || null) ||
+//         (sp.website_url || null) !== (existing.website_url || null)
+//       ) : true;
+
+//       const sponsorId = nextId++;
+//       const cols = `"id", "event_id", "name", "logo_url", "tier", "website_url", "changed", "created_at", "updated_at"`;
+//       const vals = [
+//         sponsorId,
+//         event_id,
+//         sqlVal(sp.name),
+//         sqlVal(sp.logo_url || null),
+//         sqlVal(sp.tier || null),
+//         sqlVal(sp.website_url || null),
+//         hasChanges,
+//         sqlVal(existing?.created_at || now),
+//         sqlVal(now),
+//       ].join(', ');
+
+//       console.log(`[Scrape] [${i + 1}/${extractedSponsors.length}] ${isNew ? 'NEW' : 'EXISTING'} "${sp.name}" (changed=${hasChanges})`);
+//       const ok = await execSQL(kaman, `INSERT INTO "main"."sponsors" (${cols}) VALUES (${vals})`);
+
+//       if (ok) {
+//         insertSuccessCount++;
+//         if (isNew) { addedCount++; addedNames.push(sp.name); }
+//         else if (hasChanges) { modifiedCount++; modifiedNames.push(sp.name); }
+//       }
+//     }
+
+//     // Count removed (were in DB, not in extracted)
+//     const extractedByName = new Map(extractedSponsors.map((s) => [s.name.toLowerCase(), s]));
+//     const removedNames = existingSponsors
+//       .filter((s) => !extractedByName.has(s.name.toLowerCase()))
+//       .map((s) => s.name);
+
+//     console.log(`[Scrape] Inserted ${insertSuccessCount}/${extractedSponsors.length} | added=${addedCount} modified=${modifiedCount} removed=${removedNames.length}`);
+
+//     // Build summary
+//     const summaryParts: string[] = [];
+//     if (addedCount > 0) summaryParts.push(`${addedCount} added: ${addedNames.join(", ")}`);
+//     if (modifiedCount > 0) summaryParts.push(`${modifiedCount} updated: ${modifiedNames.join(", ")}`);
+//     if (removedNames.length > 0) summaryParts.push(`${removedNames.length} removed: ${removedNames.join(", ")}`);
+//     const changesDetected = summaryParts.length > 0;
+//     const summary = changesDetected ? summaryParts.join(". ") : "No changes detected.";
+//     console.log(`[Scrape] Summary: ${summary}`);
+
+//     // Save scrape log
+//     await saveScrapeLog(kaman, event_id, now, changesDetected, summary, extractedSponsors.length);
+
+//     // Fetch final sponsor list
+//     console.log(`[Scrape] Fetching final sponsor list...`);
+//     const updatedResult = await kaman.kdl.query({
+//       lakeName: KDL_LAKEHOUSE,
+//       schemaName: "main",
+//       tableName: "sponsors",
+//       where: `event_id = ${event_id}`,
+//       orderBy: "name ASC",
+//     });
+//     console.log(`[Scrape] === DONE === ${(updatedResult.data || []).length} sponsors saved for event ${event_id}`);
+
+//     return NextResponse.json({
+//       sponsors: updatedResult.data || [],
+//       changes: { added: addedCount, modified: modifiedCount, removed: removedNames.length },
+//       summary,
+//     });
+//   } catch (error: any) {
+//     console.error("[Scrape] === ERROR ===", {
+//       message: error?.message,
+//       status: error?.status,
+//       statusText: error?.statusText,
+//       stack: error?.stack?.substring(0, 500),
+//     });
+//     return NextResponse.json({ error: "Failed to scrape sponsors" }, { status: 500 });
+//   }
+// }
+
+
 export async function POST(request: NextRequest) {
   try {
+    // =====================================================
+    // AUTHENTICATION
+    // =====================================================
     const token = await getToken();
+
     if (!token) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+      return NextResponse.json(
+        { error: "Authentication required" },
+        { status: 401 }
+      );
     }
 
+    // =====================================================
+    // REQUEST BODY
+    // =====================================================
     const { event_id } = await request.json();
+
     if (!event_id) {
-      return NextResponse.json({ error: "event_id is required" }, { status: 400 });
+      return NextResponse.json(
+        { error: "event_id is required" },
+        { status: 400 }
+      );
     }
 
-    const baseUrl = process.env.KAMAN_API_URL || 'https://kaman.in';
-    console.log(`[Scrape] === START === event_id=${event_id} | lakehouse=${KDL_LAKEHOUSE} | baseUrl=${baseUrl} | token=${token.substring(0, 8)}...`);
+    // =====================================================
+    // INITIAL SETUP
+    // =====================================================
+    const baseUrl =
+      process.env.KAMAN_API_URL || "https://kaman.ai";
 
-    // Single kaman instance for ALL operations (avoids creating multiple clients)
+    console.log(
+      `[Scrape] === START === event_id=${event_id}`
+    );
+
+    // Reuse single Kaman instance
     const kaman = getKamanClient(token);
 
-    // Fetch the event
-    console.log(`[Scrape] Fetching event ${event_id}...`);
+    // =====================================================
+    // FETCH EVENT
+    // =====================================================
     const eventResult = await kaman.kdl.query({
       lakeName: KDL_LAKEHOUSE,
       schemaName: "main",
       tableName: "events",
-      where: `id = ${event_id}`,
+      where: `id = ${Number(event_id)}`,
     });
 
-    if (!eventResult.data || eventResult.data.length === 0) {
-      console.log(`[Scrape] Event ${event_id} not found`);
-      return NextResponse.json({ error: "Event not found" }, { status: 404 });
+    // Event not found
+    if (
+      !eventResult.data ||
+      eventResult.data.length === 0
+    ) {
+      return NextResponse.json(
+        { error: "Event not found" },
+        { status: 404 }
+      );
     }
 
     const event = eventResult.data[0] as any;
-    const sponsorUrl = event.sponsors_portal_link;
-    console.log(`[Scrape] Event: "${event.name}" | portal: ${sponsorUrl}`);
 
+    // Sponsor page URL
+    const sponsorUrl = event.sponsors_portal_link;
+
+    console.log(
+      `[Scrape] Event="${event.name}" | URL=${sponsorUrl}`
+    );
+
+    // Validate sponsor URL
     if (!sponsorUrl) {
-      return NextResponse.json({ error: "Event has no sponsors portal link configured" }, { status: 400 });
+      return NextResponse.json(
+        {
+          error:
+            "Event has no sponsors portal link configured",
+        },
+        { status: 400 }
+      );
     }
 
-    // Ensure tables exist
-    for (const tableName of ["sponsors", "scrape_logs"]) {
-      const exists = await tableExists(token, "main", tableName);
-      console.log(`[Scrape] Table ${tableName} exists: ${exists}`);
+    // =====================================================
+    // ENSURE REQUIRED TABLES EXIST
+    // =====================================================
+    for (const tableName of [
+      "sponsors",
+      "scrape_logs",
+    ]) {
+      const exists = await tableExists(
+        token,
+        "main",
+        tableName
+      );
+
+      console.log(
+        `[Scrape] Table ${tableName} exists=${exists}`
+      );
+
+      // Create table if missing
       if (!exists) {
-        const tableDef = TABLES.find((t) => t.table_name === tableName);
+        const tableDef = TABLES.find(
+          (t) => t.table_name === tableName
+        );
+
         if (tableDef) {
           await createTable(token, tableDef);
-          console.log(`[Scrape] Created table: ${tableName}`);
+
+          console.log(
+            `[Scrape] Created table=${tableName}`
+          );
         }
       }
     }
 
-    // Fetch existing sponsors for this event
-    console.log(`[Scrape] Fetching existing sponsors for event ${event_id}...`);
+    // =====================================================
+    // FETCH EXISTING SPONSORS
+    // =====================================================
     const existingResult = await kaman.kdl.query({
       lakeName: KDL_LAKEHOUSE,
       schemaName: "main",
       tableName: "sponsors",
-      where: `event_id = ${event_id}`,
+      where: `event_id = ${Number(event_id)}`,
     });
-    const existingSponsors: ExistingSponsor[] = (existingResult.data || []) as any[];
-    console.log(`[Scrape] Found ${existingSponsors.length} existing sponsors`);
 
-    // Extract sponsors using Kaman agent
-    console.log(`[Scrape] Starting agent extraction via expert ${SCRAPE_EXPERT_ID}...`);
-    const extractedSponsors = await extractSponsorsViaAgent(kaman, sponsorUrl);
-    console.log(`[Scrape] Agent extracted ${extractedSponsors.length} sponsors: ${extractedSponsors.map(s => s.name).join(', ') || 'none'}`);
+   const existingSponsors: ExistingSponsor[] =
+  Array.isArray(existingResult.data)
+    ? (existingResult.data as unknown as ExistingSponsor[])
+    : [];
+
+    console.log(
+      `[Scrape] Existing sponsors=${existingSponsors.length}`
+    );
+
+    // =====================================================
+    // SCRAPE SPONSORS USING AI AGENT
+    // =====================================================
+    const extractedSponsors =
+      await extractSponsorsViaAgent(
+        kaman,
+        sponsorUrl
+      );
+
+    console.log(
+      `[Scrape] Extracted sponsors=${extractedSponsors.length}`
+    );
 
     const now = new Date().toISOString();
 
+    // =====================================================
+    // NO SPONSORS FOUND
+    // =====================================================
     if (extractedSponsors.length === 0) {
-      console.log(`[Scrape] No sponsors extracted — saving scrape log only`);
-      await saveScrapeLog(kaman, event_id, now, false, "No sponsors found on the page.", 0);
+      await saveScrapeLog(
+        kaman,
+        event_id,
+        now,
+        false,
+        "No sponsors found on page",
+        0
+      );
+
       return NextResponse.json({
         sponsors: existingSponsors,
-        changes: { added: 0, modified: 0, removed: 0 },
+        changes: {
+          added: 0,
+          modified: 0,
+          removed: 0,
+        },
       });
     }
 
-    // === SAVE SPONSORS: Delete old + Insert fresh (single kaman instance) ===
-    // This is more reliable than individual upserts which each create new connections
-    const existingByName = new Map(existingSponsors.map((s) => [s.name.toLowerCase(), s]));
+    // =====================================================
+    // PREPARE EXISTING SPONSOR MAP
+    // =====================================================
+    const existingByName = new Map(
+      existingSponsors.map((s) => [
+        s.name.toLowerCase(),
+        s,
+      ])
+    );
+
+    // =====================================================
+    // CHANGE TRACKING
+    // =====================================================
     let addedCount = 0;
     let modifiedCount = 0;
+
     const addedNames: string[] = [];
     const modifiedNames: string[] = [];
 
-    // Step 1: Delete all existing sponsors for this event
-    if (existingSponsors.length > 0) {
-      console.log(`[Scrape] Deleting ${existingSponsors.length} existing sponsors for event ${event_id}...`);
-      await execSQL(kaman, `DELETE FROM "main"."sponsors" WHERE event_id = ${event_id}`);
-    }
-
-    // Step 2: Get next ID base
+    // =====================================================
+    // GET NEXT SPONSOR ID
+    // =====================================================
     let nextId = 1;
+
     try {
       const lastRow = await kaman.kdl.query({
         lakeName: KDL_LAKEHOUSE,
@@ -197,97 +492,322 @@ export async function POST(request: NextRequest) {
         orderBy: "id DESC",
         limit: 1,
       });
-      if (lastRow.data && lastRow.data.length > 0) {
-        const lastId = Number((lastRow.data[0] as any)?.id || 0);
+
+      if (
+        lastRow.data &&
+        lastRow.data.length > 0
+      ) {
+        const lastId = Number(
+          (lastRow.data[0] as any)?.id || 0
+        );
+
         nextId = lastId + 1;
       }
     } catch {
-      console.log(`[Scrape] Could not get last sponsor ID, starting at 1`);
+      console.log(
+        `[Scrape] Failed getting last sponsor ID`
+      );
     }
-    console.log(`[Scrape] Starting sponsor ID: ${nextId}`);
 
-    // Step 3: Insert all extracted sponsors one by one (reusing single kaman instance)
-    let insertSuccessCount = 0;
-    for (let i = 0; i < extractedSponsors.length; i++) {
+    console.log(
+      `[Scrape] Starting sponsor ID=${nextId}`
+    );
+
+    // =====================================================
+    // PROCESS EACH SCRAPED SPONSOR
+    // =====================================================
+    let processedCount = 0;
+
+    for (
+      let i = 0;
+      i < extractedSponsors.length;
+      i++
+    ) {
       const sp = extractedSponsors[i];
-      const existing = existingByName.get(sp.name.toLowerCase());
+
+      // Find existing sponsor by name
+      const existing = existingByName.get(
+        sp.name.toLowerCase()
+      );
+
+      // Is this a new sponsor?
       const isNew = !existing;
-      const hasChanges = existing ? (
-        (sp.tier || null) !== (existing.tier || null) ||
-        (sp.logo_url || null) !== (existing.logo_url || null) ||
-        (sp.website_url || null) !== (existing.website_url || null)
-      ) : true;
 
-      const sponsorId = nextId++;
-      const cols = `"id", "event_id", "name", "logo_url", "tier", "website_url", "changed", "created_at", "updated_at"`;
-      const vals = [
-        sponsorId,
-        event_id,
-        sqlVal(sp.name),
-        sqlVal(sp.logo_url || null),
-        sqlVal(sp.tier || null),
-        sqlVal(sp.website_url || null),
-        hasChanges,
-        sqlVal(existing?.created_at || now),
-        sqlVal(now),
-      ].join(', ');
+      // =================================================
+      // CHECK WHETHER DATA CHANGED
+      // =================================================
+      const hasChanges = existing
+        ? (
+            (sp.tier || null) !==
+              (existing.tier || null) ||
 
-      console.log(`[Scrape] [${i + 1}/${extractedSponsors.length}] ${isNew ? 'NEW' : 'EXISTING'} "${sp.name}" (changed=${hasChanges})`);
-      const ok = await execSQL(kaman, `INSERT INTO "main"."sponsors" (${cols}) VALUES (${vals})`);
+            (sp.logo_url || null) !==
+              (existing.logo_url || null) ||
 
-      if (ok) {
-        insertSuccessCount++;
-        if (isNew) { addedCount++; addedNames.push(sp.name); }
-        else if (hasChanges) { modifiedCount++; modifiedNames.push(sp.name); }
+            (sp.website_url || null) !==
+              (existing.website_url || null)
+          )
+        : true;
+
+      console.log(
+        `[Scrape] [${i + 1}/${
+          extractedSponsors.length
+        }] ${isNew ? "NEW" : "EXISTING"} "${
+          sp.name
+        }" | changed=${hasChanges}`
+      );
+
+      // =================================================
+      // NEW SPONSOR → INSERT
+      // =================================================
+      if (isNew) {
+        console.log("========================NEW SPONSOR → INSERT========================")
+        const sponsorId = nextId++;
+
+        const cols = `
+          "id",
+          "event_id",
+          "name",
+          "logo_url",
+          "tier",
+          "website_url",
+          "changed",
+          "created_at",
+          "updated_at"
+        `;
+
+        const vals = [
+          sponsorId,
+          event_id,
+          sqlVal(sp.name),
+          sqlVal(sp.logo_url || null),
+          sqlVal(sp.tier || null),
+          sqlVal(sp.website_url || null),
+          true,
+          sqlVal(now),
+          sqlVal(now),
+        ].join(", ");
+
+        const insertQuery = `
+          INSERT INTO "main"."sponsors"
+          (${cols})
+          VALUES (${vals})
+        `;
+
+        const ok = await execSQL(
+          kaman,
+          insertQuery
+        );
+
+        if (ok) {
+          processedCount++;
+
+          addedCount++;
+
+          addedNames.push(sp.name);
+
+          console.log(
+            `[Scrape] Inserted NEW sponsor="${sp.name}"`
+          );
+        }
+
+        continue;
+      }
+
+      // =================================================
+      // EXISTING + DATA CHANGED
+      // =================================================
+      if (hasChanges) {
+        console.log("===================change in existing sponsors data=======================")
+        const updateQuery = `
+          UPDATE "main"."sponsors"
+          SET
+            "logo_url" = ${sqlVal(
+              sp.logo_url || null
+            )},
+
+            "tier" = ${sqlVal(
+              sp.tier || null
+            )},
+
+            "website_url" = ${sqlVal(
+              sp.website_url || null
+            )},
+
+            "changed" = true,
+
+            "updated_at" = ${sqlVal(now)}
+
+          WHERE
+            id = ${existing.id}
+            AND event_id = ${event_id}
+        `;
+
+        const ok = await execSQL(
+          kaman,
+          updateQuery
+        );
+
+        if (ok) {
+          processedCount++;
+
+          modifiedCount++;
+
+          modifiedNames.push(sp.name);
+
+          console.log(
+            `[Scrape] Updated sponsor="${sp.name}" | changed=true`
+          );
+        }
+
+        continue;
+      }
+
+      // =================================================
+      // EXISTING + NO DATA CHANGES
+      // =================================================
+      if (!hasChanges) {
+        console.log("======================Not changeed in data only change to false")
+        // If previous changed=true
+        // reset it back to false
+        if (existing.changed === true) {
+          const resetQuery = `
+            UPDATE "main"."sponsors"
+            SET
+              "changed" = false,
+              "updated_at" = ${sqlVal(now)}
+
+            WHERE
+              id = ${existing.id}
+              AND event_id = ${event_id}
+          `;
+
+          await execSQL(kaman, resetQuery);
+
+          console.log(
+            `[Scrape] Reset changed=false for "${sp.name}"`
+          );
+        }
+
+        processedCount++;
       }
     }
 
-    // Count removed (were in DB, not in extracted)
-    const extractedByName = new Map(extractedSponsors.map((s) => [s.name.toLowerCase(), s]));
+    // =====================================================
+    // FIND REMOVED SPONSORS
+    // =====================================================
+    const extractedByName = new Map(
+      extractedSponsors.map((s) => [
+        s.name.toLowerCase(),
+        s,
+      ])
+    );
+
     const removedNames = existingSponsors
-      .filter((s) => !extractedByName.has(s.name.toLowerCase()))
+      .filter(
+        (s) =>
+          !extractedByName.has(
+            s.name.toLowerCase()
+          )
+      )
       .map((s) => s.name);
 
-    console.log(`[Scrape] Inserted ${insertSuccessCount}/${extractedSponsors.length} | added=${addedCount} modified=${modifiedCount} removed=${removedNames.length}`);
-
-    // Build summary
+    // =====================================================
+    // BUILD SUMMARY
+    // =====================================================
     const summaryParts: string[] = [];
-    if (addedCount > 0) summaryParts.push(`${addedCount} added: ${addedNames.join(", ")}`);
-    if (modifiedCount > 0) summaryParts.push(`${modifiedCount} updated: ${modifiedNames.join(", ")}`);
-    if (removedNames.length > 0) summaryParts.push(`${removedNames.length} removed: ${removedNames.join(", ")}`);
-    const changesDetected = summaryParts.length > 0;
-    const summary = changesDetected ? summaryParts.join(". ") : "No changes detected.";
-    console.log(`[Scrape] Summary: ${summary}`);
 
-    // Save scrape log
-    await saveScrapeLog(kaman, event_id, now, changesDetected, summary, extractedSponsors.length);
+    if (addedCount > 0) {
+      summaryParts.push(
+        `${addedCount} added: ${addedNames.join(
+          ", "
+        )}`
+      );
+    }
 
-    // Fetch final sponsor list
-    console.log(`[Scrape] Fetching final sponsor list...`);
+    if (modifiedCount > 0) {
+      summaryParts.push(
+        `${modifiedCount} updated: ${modifiedNames.join(
+          ", "
+        )}`
+      );
+    }
+
+    if (removedNames.length > 0) {
+      summaryParts.push(
+        `${removedNames.length} removed: ${removedNames.join(
+          ", "
+        )}`
+      );
+    }
+
+    const changesDetected =
+      summaryParts.length > 0;
+
+    const summary = changesDetected
+      ? summaryParts.join(". ")
+      : "No changes detected.";
+
+    console.log(`[Scrape] Summary=${summary}`);
+
+    // =====================================================
+    // SAVE SCRAPE LOG
+    // =====================================================
+    await saveScrapeLog(
+      kaman,
+      event_id,
+      now,
+      changesDetected,
+      summary,
+      extractedSponsors.length
+    );
+
+    // =====================================================
+    // FETCH FINAL SPONSOR LIST
+    // =====================================================
     const updatedResult = await kaman.kdl.query({
       lakeName: KDL_LAKEHOUSE,
       schemaName: "main",
       tableName: "sponsors",
-      where: `event_id = ${event_id}`,
+      where: `event_id = ${Number(event_id)}`,
       orderBy: "name ASC",
     });
-    console.log(`[Scrape] === DONE === ${(updatedResult.data || []).length} sponsors saved for event ${event_id}`);
 
+    console.log(
+      `[Scrape] DONE | processed=${processedCount}`
+    );
+
+    // =====================================================
+    // FINAL RESPONSE
+    // =====================================================
     return NextResponse.json({
       sponsors: updatedResult.data || [],
-      changes: { added: addedCount, modified: modifiedCount, removed: removedNames.length },
+
+      changes: {
+        added: addedCount,
+        modified: modifiedCount,
+        removed: removedNames.length,
+      },
+
       summary,
     });
   } catch (error: any) {
-    console.error("[Scrape] === ERROR ===", {
+    // =====================================================
+    // ERROR HANDLING
+    // =====================================================
+    console.error("[Scrape] ERROR", {
       message: error?.message,
       status: error?.status,
-      statusText: error?.statusText,
       stack: error?.stack?.substring(0, 500),
     });
-    return NextResponse.json({ error: "Failed to scrape sponsors" }, { status: 500 });
+
+    return NextResponse.json(
+      { error: "Failed to scrape sponsors" },
+      { status: 500 }
+    );
   }
 }
+
 
 /**
  * Save a scrape log entry using the given kaman instance
