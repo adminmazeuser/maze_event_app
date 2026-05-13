@@ -312,7 +312,7 @@ export function AdminEventsView() {
         });
         toast.success("Event updated successfully");
       } else {
-        await createEvent({
+        const result = await createEvent({
           name: formData.name,
           description: formData.description,
           start_date: formData.startDate,
@@ -322,6 +322,16 @@ export function AdminEventsView() {
           status: formData.status,
           isFree: formData.isFree,
         });
+
+        // The API returns { insertResult: boolean, ... }. When the
+        // underlying KDL insert silently fails it returns false even
+        // though HTTP is 200 — treat that as an error so the modal
+        // stays open and the user knows nothing was persisted.
+        if (result?.insertResult !== true) {
+          toast.error("Failed to create event. Please try again.");
+          throw new Error("Event create failed: insertResult was not true");
+        }
+
         toast.success("Event created successfully");
       }
       await invalidateEvents();

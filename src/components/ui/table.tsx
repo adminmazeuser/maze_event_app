@@ -7,14 +7,32 @@ import { cn } from "@/lib/utils";
 interface TableProps extends React.HTMLAttributes<HTMLTableElement> {
   containerClassName?: string;
   stickyHeader?: boolean;
+  /**
+   * Make the table's scroll container grow to fill its parent and handle
+   * overflow internally. Use this when the table sits in a card alongside
+   * a pagination footer and you want the card to stay a fixed viewport
+   * height regardless of row count.
+   *
+   * Parent contract: must be `flex flex-col` with a constrained height
+   * (e.g. `h-[calc(100vh-…)]` or `flex-1 min-h-0` inside another such
+   * container). Pair `stickyHeader` for headers that stay visible while
+   * scrolling.
+   */
+  fill?: boolean;
 }
 
 const TableContext = React.createContext<{ stickyHeader: boolean }>({ stickyHeader: false });
 
 const Table = React.forwardRef<HTMLTableElement, TableProps>(
-  ({ className, containerClassName, stickyHeader = false, ...props }, ref) => (
+  ({ className, containerClassName, stickyHeader = false, fill = false, ...props }, ref) => (
     <TableContext.Provider value={{ stickyHeader }}>
-      <div className={cn("relative w-full overflow-auto", containerClassName)}>
+      <div
+        className={cn(
+          "relative w-full overflow-auto",
+          fill && "flex-1 min-h-0",
+          containerClassName,
+        )}
+      >
         <table ref={ref} className={cn("w-full caption-bottom text-sm", className)} {...props} />
       </div>
     </TableContext.Provider>
