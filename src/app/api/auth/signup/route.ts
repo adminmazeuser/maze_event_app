@@ -11,7 +11,7 @@ export async function POST(request: NextRequest) {
     const kamanToken = process.env.KAMAN_API_KEY;
     const inviteUrl = process.env.INVITE_USER_URL || "https://kaman.ai/api/auth/auth/invite-user";
     const kaman: any = getKamanClient(kamanToken);
-
+    const SUBSCRIBER_ROLE_ID = process.env.SUBSCRIBER_ID || "338"; // Ensure this matches the actual subscriber role ID in Kaman
     const body = await request.json();
     const email = (await isValidEmail(body.email || "")) ? body.email : null;
     const username = body.username;
@@ -33,7 +33,7 @@ export async function POST(request: NextRequest) {
     const signupPayload = {
       email,
       username: username,
-      roles: [73],
+      roles: [SUBSCRIBER_ROLE_ID],
     };
 console.log(signupPayload,"==================sign payload.");
 
