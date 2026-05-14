@@ -211,16 +211,27 @@ console.log("======================>",sponsors)
     {/* Right Section */}
     <div className="flex items-center gap-2 shrink-0">
       {sp.tier && (
-        <Badge
-          className={cn(
-            "text-xs",
-            tierColors[sp.tier] ||
-              "bg-gray-100 text-gray-600 border-gray-300"
-          )}
-          variant="outline"
-        >
-          {sp.tier}
-        </Badge>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Badge
+                className={cn(
+                  "text-xs max-w-[100px] truncate inline-block cursor-default",
+                  tierColors[sp.tier] ||
+                    "bg-gray-100 text-gray-600 border-gray-300"
+                )}
+                variant="outline"
+              >
+                {sp.tier}
+              </Badge>
+            </TooltipTrigger>
+            {sp.tier.length > 10 && (
+              <TooltipContent>
+                <p>{sp.tier}</p>
+              </TooltipContent>
+            )}
+          </Tooltip>
+        </TooltipProvider>
       )}
 
       {sp.changed && (

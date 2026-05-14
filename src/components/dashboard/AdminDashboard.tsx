@@ -334,11 +334,12 @@ export default function DashboardPage() {
           </CardHeader>
           <CardContent>
             {(() => {
-              const allowedTiers = ["Gold", "Silver", "Bronze"];
+              const allowedTiers = ["Gold", "Silver", "Bronze","Others"];
               const tierColors: Record<string, string> = {
                 Gold: "#fbbf24",
                 Silver: "#9ca3af",
                 Bronze: "#b45309",
+                Others: "#6366f1",
               };
               const filteredTiers = allowedTiers
                 .filter((tier) => stats.tierDistribution[tier] !== undefined)

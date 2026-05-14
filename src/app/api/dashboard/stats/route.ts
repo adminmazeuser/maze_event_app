@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getKamanClient } from "@/lib/kaman";
-import { getToken } from "@/lib/auth";
+import { getCachedKamanUser, getToken } from "@/lib/auth";
 import { decodeJWT } from "@/util";
 import { executeSQL } from "@/lib/kdl";
 
@@ -8,9 +8,13 @@ const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 
 export async function GET() {
   try {
-    const token = await getToken();
+    const token:any = await getToken();
+     const kamanUser = await getCachedKamanUser(token); 
     console.log(token,"==================>Token");
-    
+    console.log("==============>kamanUser================")
+    console.log(kamanUser)
+    console.log("==============>kamanUser================")
+
     if (!token) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
@@ -69,6 +73,17 @@ export async function GET() {
           if (!row?.tier_name) continue;
           tierDistribution[row.tier_name] = Number(row.count) || 0;
         }
+
+        // Count distinct sponsor.tier values that have no mapping in mapping_tier_name
+        const othersSql = `
+          SELECT COUNT(DISTINCT s.tier) AS count
+          FROM "main"."sponsors" s
+          LEFT JOIN "main"."mapping_tier_name" m ON s.tier = m.found_name
+          WHERE s.tier IS NOT NULL AND s.tier <> '' AND m.id IS NULL
+        `;
+        const othersResult = await executeSQL<{ count: number | string }>(token, othersSql);
+        const othersCount = Number(othersResult.data?.[0]?.count) || 0;
+        tierDistribution["Others"] = othersCount;
       } catch (err) {
         console.warn("Failed to compute mapped tier distribution", err);
       }
@@ -111,6 +126,11 @@ export async function GET() {
               where: `user_id = ${userId}`,
               limit: 10000,
             });
+
+          console.log("======================userEventsResult==========================")
+          console.log(userEventsResult)
+          console.log("======================userEventsResult==========================")
+
             const rows = (userEventsResult.data || []) as any[];
             trackedEventIds = rows.map((r) => Number(r.event_id));
             trackedEventsCount = trackedEventIds.length;

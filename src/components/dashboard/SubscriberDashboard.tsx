@@ -134,7 +134,7 @@ console.log(stats,"==========>>>>");
         setTrackedEventNames(trackedNames);
 
         // count sponsor rows plus 1 for each tracked event that has zero sponsors
-        setSponsorsVisibleCount(sponsors.length + eventsWithNoSponsors);
+        setSponsorsVisibleCount(sponsors.length );
         const changes = sponsors.filter((s: any) => !!s.changed).length;
         console.log("SubscriberDashboard: recent changes count ->", changes);
         setRecentChangesCount(changes);
@@ -179,13 +179,7 @@ console.log(stats,"==========>>>>");
             Here's what's happening with your tracked events and sponsors.
           </p>
         </div>
-        <Button
-          onClick={() => router.push("/dashboard/subscribe")}
-          className="text-base font-bold"
-        >
-          <Star className="h-4 w-4 mr-2" />
-          Upgrade Plan
-        </Button>
+        
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">

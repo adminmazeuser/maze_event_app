@@ -190,24 +190,24 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  // Step 2: Get paginated sponsors for subscriber's events
+  // Step 2: Get paginated events for subscriber's events, including those without sponsors
   const eventIdPlaceholders = eventIds.join(", ");
 
   const filters: string[] = [
-    `s.event_id IN (${eventIdPlaceholders})`,
+    `e.id IN (${eventIdPlaceholders})`,
   ];
 
   // Sponsor Tier Filter
   if (tier) {
     filters.push(
-      `LOWER(COALESCE(t.tier_name, s.tier)) LIKE LOWER('%${tier.replace(/'/g, "''")}%')`
+      `(LOWER(COALESCE(t.tier_name, s.tier)) LIKE LOWER('%${tier.replace(/'/g, "''")}%') OR s.id IS NULL)`
     );
   }
 
   // Sponsor Changed Filter
   if (changed !== null) {
     filters.push(
-      `s.changed = ${changed ? "true" : "false"}`
+      `(s.changed = ${changed ? "true" : "false"} OR s.id IS NULL)`
     );
   }
 
@@ -229,9 +229,10 @@ export async function GET(request: NextRequest) {
   if (search) {
     filters.push(`
       (
-        LOWER(s.name) LIKE LOWER('%${search.replace(/'/g, "''")}%')
-        OR LOWER(COALESCE(t.tier_name, s.tier)) LIKE LOWER('%${search.replace(/'/g, "''")}%')
+        LOWER(COALESCE(s.name, '')) LIKE LOWER('%${search.replace(/'/g, "''")}%')
+        OR LOWER(COALESCE(t.tier_name, s.tier, '')) LIKE LOWER('%${search.replace(/'/g, "''")}%')
         OR LOWER(e.name) LIKE LOWER('%${search.replace(/'/g, "''")}%')
+        OR s.id IS NULL
       )
     `);
   }
@@ -252,8 +253,11 @@ export async function GET(request: NextRequest) {
     : "";
 
   const sponsorsCountSQL = `
-    SELECT COUNT(*) AS total
-    FROM "${schema}"."sponsors" s
+    SELECT COUNT(DISTINCT e.id) AS total
+    FROM "${schema}"."${table}" e
+
+    LEFT JOIN "${schema}"."sponsors" s
+      ON e.id = s.event_id
 
     LEFT JOIN "${schema}"."mapping_tier_name" m
       ON m.found_name = s.tier
@@ -261,24 +265,21 @@ export async function GET(request: NextRequest) {
     LEFT JOIN "${schema}"."tiers" t
       ON t.id = m.tier_id
 
-    LEFT JOIN "${schema}"."${table}" e
-      ON e.id = s.event_id
-
     ${whereClause}
   `;
 
   const sponsorsDataSQL = `
     SELECT
-      s.id,
-      s.event_id,
-      s.name,
-      s.logo_url,
-      s.tier AS raw_tier,
-      t.tier_name AS canonical_tier,
-      s.website_url,
-      s.changed,
-      s.created_at,
-      s.updated_at,
+      COALESCE(s.id::text, '') AS id,
+      e.id AS event_id,
+      COALESCE(s.name, '') AS name,
+      COALESCE(s.logo_url, '') AS logo_url,
+      COALESCE(s.tier, '') AS raw_tier,
+      COALESCE(t.tier_name, '') AS canonical_tier,
+      COALESCE(s.website_url, '') AS website_url,
+      COALESCE(s.changed, false) AS changed,
+      COALESCE(s.created_at::text, '') AS created_at,
+      COALESCE(s.updated_at::text, '') AS updated_at,
 
       e.name AS event_name,
       e.description AS event_description,
@@ -287,7 +288,10 @@ export async function GET(request: NextRequest) {
       e.location,
       e.status
 
-    FROM "${schema}"."sponsors" s
+    FROM "${schema}"."${table}" e
+
+    LEFT JOIN "${schema}"."sponsors" s
+      ON e.id = s.event_id
 
     LEFT JOIN "${schema}"."mapping_tier_name" m
       ON m.found_name = s.tier
@@ -295,12 +299,9 @@ export async function GET(request: NextRequest) {
     LEFT JOIN "${schema}"."tiers" t
       ON t.id = m.tier_id
 
-    LEFT JOIN "${schema}"."${table}" e
-      ON e.id = s.event_id
-
     ${whereClause}
 
-    ORDER BY s.event_id DESC, s.id DESC
+    ORDER BY e.id DESC, s.id DESC
     LIMIT ${limit}
     OFFSET ${offset}
   `;
