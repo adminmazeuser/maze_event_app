@@ -590,7 +590,7 @@ export function AdminSponsorsView() {
 
       {/* Scrollable content area */}
       <div className="flex-1 min-h-0 overflow-hidden px-6 py-4">
-        <div className="h-full overflow-y-auto snap-y snap-mandatory scroll-smooth">
+        <div className="h-full overflow-y-auto snap-y snap-mandatory">
         
 
           {/* Grouped View */}
