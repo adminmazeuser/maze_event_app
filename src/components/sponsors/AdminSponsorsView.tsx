@@ -89,6 +89,7 @@ interface Sponsor {
   updated_at: string;
   merged_count?: number;
   events?: SponsorEvent[];
+  contact_number:any
 }
 
 interface PaginationData {
