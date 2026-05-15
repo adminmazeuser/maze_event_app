@@ -52,6 +52,12 @@ import { toast } from "sonner";
 import { EventPagination } from "@/components/events/EventPagination";
 import { SponsorsPageHeader } from "./SponsorsPageHeader";
 import { SponsorsFilters } from "./SponsorsFilters";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 const DEFAULT_PAGE_SIZE = PAGE_SIZE_OPTIONS[0];
@@ -326,6 +332,7 @@ export function AdminSponsorsView() {
     contactEmail: "",
     logo_url: "",
     description: "",
+    contact_number: "",
   });
   const [editLoading, setEditLoading] = useState(false);
 
@@ -481,6 +488,7 @@ export function AdminSponsorsView() {
       contactEmail: sponsor.contactEmail || "",
       logo_url: sponsor.logo_url || "",
       description: sponsor.description || "",
+      contact_number: sponsor.contact_number || "",
     });
   };
 
@@ -491,6 +499,7 @@ export function AdminSponsorsView() {
       contactEmail: "",
       logo_url: "",
       description: "",
+      contact_number: "",
     });
   };
 
@@ -510,6 +519,7 @@ export function AdminSponsorsView() {
           changed: editingSponsor.changed,
           linkdinUrl: editForm.linkdinUrl,
           contactEmail: editForm.contactEmail,
+          contactNumber: editForm.contact_number,
           logo_url: editForm.logo_url,
           description: editForm.description,
         }),
@@ -532,9 +542,12 @@ export function AdminSponsorsView() {
   const handleAIPopulate = async (sponsorId: number) => {
     setPopulatingId(sponsorId);
     try {
-      const res = await fetchWithAuth(`/api/scrapProfile?sponsor_id=${sponsorId}`, {
-        method: "POST",
-      });
+      const res = await fetchWithAuth(
+        `/api/scrapProfile?sponsor_id=${sponsorId}`,
+        {
+          method: "POST",
+        },
+      );
 
       if (res.ok) {
         const data = await res.json();
@@ -564,34 +577,6 @@ export function AdminSponsorsView() {
         ),
       };
     });
-  };
-
-  const handleToggleAutoRefresh = async (
-    sponsorId: number,
-    currentValue: boolean,
-  ) => {
-    setTogglingId(sponsorId);
-    const newValue = !currentValue;
-    patchAutoRefreshInCache(sponsorId, newValue);
-
-    try {
-      const res = await fetchWithAuth("/api/sponsors", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: sponsorId, auto_refresh: newValue }),
-      });
-
-      if (!res.ok) {
-        patchAutoRefreshInCache(sponsorId, currentValue);
-        const error = await res.json();
-        console.error("Failed to toggle auto_refresh:", error);
-      }
-    } catch (error) {
-      patchAutoRefreshInCache(sponsorId, currentValue);
-      console.error("Failed to toggle auto_refresh:", error);
-    } finally {
-      setTogglingId(null);
-    }
   };
 
   return (
@@ -695,42 +680,65 @@ export function AdminSponsorsView() {
                                 {/* {sponsor.website_url && ( */}
                                 {/* WEBSITE */}
                                 {/* WEBSITE */}
-                                {sponsor?.website_url ? (
-                                  <a
-                                    href={sponsor.website_url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center font-medium gap-1 text-primary hover:underline transition-colors cursor-pointer"
-                                  >
-                                    <Globe className="h-3.5 w-3.5" />
-                                    Website
-                                    <SquareArrowOutUpRight className="h-3.5 w-3.5" />
-                                  </a>
-                                ) : (
-                                  <div className="inline-flex items-center font-medium gap-1 text-primary">
-                                    <Globe className="h-3.5 w-3.5" />
-                                    Website
-                                    <SquareArrowOutUpRight className="h-3.5 w-3.5" />
-                                  </div>
-                                )}
+                                <TooltipProvider>
+                                  {/* WEBSITE */}
+                                  {sponsor?.website_url ? (
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <a
+                                          href={sponsor.website_url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center font-medium gap-1 text-primary hover:underline transition-colors cursor-pointer"
+                                        >
+                                          <Globe className="h-3.5 w-3.5" />
+                                          Website
+                                          <SquareArrowOutUpRight className="h-3.5 w-3.5" />
+                                        </a>
+                                      </TooltipTrigger>
 
-                                {/* LINKEDIN */}
-                                {sponsor?.linkdinUrl ? (
-                                  <a
-                                    href={sponsor.linkdinUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center font-medium gap-1 text-primary hover:underline transition-colors cursor-pointer"
-                                  >
-                                    LinkedIn
-                                    <SquareArrowOutUpRight className="h-3.5 w-3.5" />
-                                  </a>
-                                ) : (
-                                  <div className="inline-flex items-center font-medium gap-1 text-primary">
-                                    LinkedIn
-                                    <SquareArrowOutUpRight className="h-3.5 w-3.5" />
-                                  </div>
-                                )}
+                                      <TooltipContent>
+                                        <p className="max-w-[250px] break-all">
+                                          {sponsor.website_url}
+                                        </p>
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  ) : (
+                                    <div className="inline-flex items-center font-medium gap-1 text-primary">
+                                      <Globe className="h-3.5 w-3.5" />
+                                      Website
+                                      <SquareArrowOutUpRight className="h-3.5 w-3.5" />
+                                    </div>
+                                  )}
+
+                                  {/* LINKEDIN */}
+                                  {sponsor?.linkdinUrl ? (
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <a
+                                          href={sponsor.linkdinUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center font-medium gap-1 text-primary hover:underline transition-colors cursor-pointer"
+                                        >
+                                          LinkedIn
+                                          <SquareArrowOutUpRight className="h-3.5 w-3.5" />
+                                        </a>
+                                      </TooltipTrigger>
+
+                                      <TooltipContent>
+                                        <p className="max-w-[400px] break-all">
+                                          {sponsor.linkdinUrl}
+                                        </p>
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  ) : (
+                                    <div className="inline-flex items-center font-medium gap-1 text-primary">
+                                      LinkedIn
+                                      <SquareArrowOutUpRight className="h-3.5 w-3.5" />
+                                    </div>
+                                  )}
+                                </TooltipProvider>
                                 {/* )} */}
 
                                 {sponsor.contactEmail && (
@@ -802,7 +810,13 @@ export function AdminSponsorsView() {
                               </Button>
                             </div>
                           </div>
-                          <div className="text-muted-foreground">
+                          <div
+                            className={cn(
+                              "text-muted-foreground",
+                              sponsor?.description &&
+                                "max-h-[150px] overflow-y-auto border rounded p-3 bg-muted/30",
+                            )}
+                          >
                             <p>{sponsor?.description || "Description"}</p>
                           </div>
                           <div className="flex items-center gap-2 text-muted-foreground">
@@ -1031,6 +1045,26 @@ export function AdminSponsorsView() {
                   setEditForm({ ...editForm, contactEmail: e.target.value })
                 }
                 placeholder="info@example.com"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="edit-contact-number">Contact Number</Label>
+
+              <Input
+                id="edit-contact-number"
+                value={editForm.contact_number}
+                onChange={(e) => {
+                  // Allow only numbers, + and spaces
+                  const value = e.target.value.replace(/[^\d+ ]/g, "");
+
+                  setEditForm({
+                    ...editForm,
+                    contact_number: value,
+                  });
+                }}
+                placeholder="+44 7123 456789"
+                maxLength={15}
               />
             </div>
 

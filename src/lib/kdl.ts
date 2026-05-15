@@ -284,6 +284,18 @@ export const TABLES: TableDefinition[] = [
         nullable: true,
         description: "Contact phone number",
       },
+       {
+        name: "description",
+        type: "TEXT",
+        nullable: true,
+        description: "Sponsor description / write-up",
+      },
+      {
+        name: "sponsor_name",
+        type: "VARCHAR",
+        nullable: true,
+        description: "Sponsor name",
+      },
       {
         name: "created_at",
         type: "TIMESTAMP",
