@@ -73,7 +73,7 @@ export default function DashboardPage() {
   const [subscribers, setSubscribers] = useState<any[]>([]);
   const [totalEventCount, setTotalEventCount] = useState(0);
   const router = useRouter();
-
+  const [tierKeys, setTierKeys] = useState<string[]>([]);
   useEffect(() => {
     // Get user from cookie on mount
     const userData = getUserFromCookie();
@@ -118,6 +118,7 @@ export default function DashboardPage() {
       console.log("Dashboard Stats:", data);
       console.log("Tier Distribution:", data.tierDistribution);
       setStats(data);
+      setTierKeys( Object.keys(data.tierDistribution || {}) );
     } catch (error) {
       console.error("Error fetching dashboard stats:", error);
     } finally {
@@ -334,7 +335,7 @@ export default function DashboardPage() {
           </CardHeader>
           <CardContent>
             {(() => {
-              const allowedTiers = ["Gold", "Silver", "Bronze","Others"];
+              const allowedTiers = tierKeys;
               const tierColors: Record<string, string> = {
                 Gold: "#fbbf24",
                 Silver: "#9ca3af",
