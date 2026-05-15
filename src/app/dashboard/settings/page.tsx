@@ -30,11 +30,10 @@ import {
   Trash2,
   Plus,
   Save,
-  ChevronLeft,
-  ChevronRight,
   Tag,
   Loader2,
 } from "lucide-react";
+import { EventPagination } from "@/components/events/EventPagination";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -300,7 +299,8 @@ export default function SettingsPage() {
       </div>
 
       {/* ── Scrollable body ── */}
-      <div className="flex-1 overflow-y-auto px-8 py-7 flex flex-col gap-7 min-h-0">
+      <div className="flex-1 overflow-y-auto px-8 py-7 min-h-0">
+        <div className="flex flex-col gap-7 overflow-y-auto">
         {/* ── Sponsor Tiers card ── */}
         <div className="bg-background border rounded-xl shadow-sm overflow-hidden flex-shrink-0">
           {/* Card header */}
@@ -326,7 +326,8 @@ export default function SettingsPage() {
           </div>
 
           {/* Table */}
-          <Table>
+          <div className="overflow-x-auto">
+            <Table>
             <TableHeader>
               <TableRow className="bg-muted/30 hover:bg-muted/30">
                 <TableHead className="pl-6 text-xs font-semibold uppercase tracking-wider text-muted-foreground h-10">
@@ -390,17 +391,8 @@ export default function SettingsPage() {
               )}
             </TableBody>
           </Table>
-        </div>
-
-        {/* Loading overlay so page doesn't go white when reloading data */}
-        {loading && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80">
-            <div className="rounded-md bg-card/90 px-6 py-4 shadow flex items-center gap-3">
-              <Loader2 className="h-6 w-6 animate-spin text-black" />
-              <div className="text-base font-medium text-black">Loading…</div>
-            </div>
           </div>
-        )}
+        </div>
 
         {/* ── Tier Name Mapping card — fills remaining height, scrolls internally ── */}
         <div className="bg-background border rounded-xl shadow-sm overflow-hidden flex flex-col flex-1 min-h-0">
@@ -497,42 +489,27 @@ export default function SettingsPage() {
           </div>
 
           {/* Pagination bar */}
-          <div className="flex-shrink-0 border-t bg-muted/10 px-6 py-3 flex items-center justify-between">
-            <span className="text-xs text-muted-foreground">
-              {mappings.length === 0
-                ? "No entries"
-                : `${(mappingPage - 1) * MAPPING_PAGE_SIZE + 1}–${Math.min(
-                    mappingPage * MAPPING_PAGE_SIZE,
-                    mappings.length,
-                  )} of ${mappings.length} entries`}
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 w-7 p-0"
-                onClick={() => setMappingPage((p) => Math.max(1, p - 1))}
-                disabled={mappingPage === 1}
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-              </Button>
-              <span className="text-xs text-muted-foreground min-w-[90px] text-center">
-                Page {mappingPage} of {totalMappingPages}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 w-7 p-0"
-                onClick={() =>
-                  setMappingPage((p) => Math.min(totalMappingPages, p + 1))
-                }
-                disabled={mappingPage === totalMappingPages}
-              >
-                <ChevronRight className="h-3.5 w-3.5" />
-              </Button>
-            </div>
+          <div className="flex-shrink-0 border-t bg-muted/10 px-6 py-3">
+            <EventPagination
+              page={mappingPage}
+              totalPages={totalMappingPages}
+              totalItems={mappings.length}
+              itemsPerPage={MAPPING_PAGE_SIZE}
+              onPageChange={setMappingPage}
+            />
           </div>
         </div>
+        </div>
+
+        {/* Loading overlay so page doesn't go white when reloading data */}
+        {loading && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80">
+            <div className="rounded-md bg-card/90 px-6 py-4 shadow flex items-center gap-3">
+              <Loader2 className="h-6 w-6 animate-spin text-black" />
+              <div className="text-base font-medium text-black">Loading…</div>
+            </div>
+          </div>
+        )}
       </div>
       {/* end scrollable body */}
 

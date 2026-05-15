@@ -132,6 +132,13 @@ export function AdminSponsorsView() {
     return () => clearTimeout(timer);
   }, [searchQuery]);
 
+  // Immediately reset pagination when the user types a new search query.
+  useEffect(() => {
+    if (searchQuery !== "") {
+      setPage(1);
+    }
+  }, [searchQuery]);
+
   // Debounce the in-dropdown search input.
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -144,7 +151,13 @@ export function AdminSponsorsView() {
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPage(1);
-  }, [filterTier, filterChanged, debouncedSearchQuery, selectedSponsors, pageSize]);
+  }, [
+    filterTier,
+    filterChanged,
+    debouncedSearchQuery,
+    selectedSponsors,
+    pageSize,
+  ]);
 
   const sponsorsQueryString = useMemo(() => {
     const params = new URLSearchParams();
@@ -316,6 +329,9 @@ export function AdminSponsorsView() {
   });
   const [editLoading, setEditLoading] = useState(false);
 
+  // AI Populate state
+  const [populatingId, setPopulatingId] = useState<number | null>(null);
+
   const openMergeModal = (sponsor: Sponsor) => {
     setMergingSponsor(sponsor);
     setMergeTargetId("");
@@ -411,7 +427,7 @@ export function AdminSponsorsView() {
   );
 
   const handleMerge = async () => {
-    console.log("=============>handleMerger")
+    console.log("=============>handleMerger");
     if (!mergingSponsor || !mergeTargetId) return;
 
     const targetSponsor = sponsors.find((s) => String(s.id) === mergeTargetId);
@@ -513,6 +529,31 @@ export function AdminSponsorsView() {
     }
   };
 
+  const handleAIPopulate = async (sponsorId: number) => {
+    setPopulatingId(sponsorId);
+    try {
+      const res = await fetchWithAuth(`/api/scrapProfile?sponsor_id=${sponsorId}`, {
+        method: "POST",
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        toast.success(
+          `AI populated profile for sponsor. Processed: ${data.processed}, Updated: ${data.updated}`,
+        );
+        invalidateSponsors();
+      } else {
+        const error = await res.json();
+        toast.error(error.error || "Failed to populate sponsor profile");
+      }
+    } catch (error) {
+      toast.error("Failed to populate sponsor profile. Please try again.");
+      console.error("AI Populate failed:", error);
+    } finally {
+      setPopulatingId(null);
+    }
+  };
+
   const patchAutoRefreshInCache = (sponsorId: number, value: boolean) => {
     queryClient.setQueryData(sponsorsQueryKey, (old: any) => {
       if (!old?.data) return old;
@@ -556,7 +597,7 @@ export function AdminSponsorsView() {
   return (
     <div className="flex flex-col h-[calc(100vh-64px)] overflow-hidden">
       {/* Fixed header */}
-      <div className="flex-none px-6 pt-6 pb-4 border-b bg-background">
+      <div className="flex-none px-6 pt-6 pb-4 bg-background">
         <SponsorsPageHeader
           title="Sponsors Profiles"
           description="Review, deduplicate, and enrich sponsor profiles fetched from events."
@@ -590,9 +631,7 @@ export function AdminSponsorsView() {
 
       {/* Scrollable content area */}
       <div className="flex-1 min-h-0 overflow-hidden px-6 py-4">
-        <div className="h-full overflow-y-auto snap-y snap-mandatory">
-        
-
+        <div className="h-full overflow-y-auto snap-y snap-mandatory scroll-smooth">
           {/* Grouped View */}
           {view === "grouped" && (
             <div className="space-y-4">
@@ -627,7 +666,10 @@ export function AdminSponsorsView() {
                         ];
                   const mergedCount = sponsor.merged_count ?? 0;
                   return (
-                    <Card key={sponsor.id} className={cn("border snap-start scroll-mt-2")}>
+                    <Card
+                      key={sponsor.id}
+                      className={cn("border snap-start scroll-mt-2")}
+                    >
                       <CardContent className="pt-4 pb-4">
                         <div className="space-y-4">
                           <div className="flex items-start gap-2">
@@ -651,28 +693,44 @@ export function AdminSponsorsView() {
                               </div>
                               <div className="flex flex-wrap gap-3 text-sm mt-2">
                                 {/* {sponsor.website_url && ( */}
-                                <a
-                                  href={sponsor?.website_url || "#"}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center font-medium gap-1 text-primary hover:underline transition-colors cursor-pointer"
-                                >
-                                  <Globe className="h-3.5 w-3.5" />
-                                  Website
-                                  <SquareArrowOutUpRight className="h-3.5 w-3.5" />
-                                </a>
-                                {/* )} */}
+                                {/* WEBSITE */}
+                                {/* WEBSITE */}
+                                {sponsor?.website_url ? (
+                                  <a
+                                    href={sponsor.website_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center font-medium gap-1 text-primary hover:underline transition-colors cursor-pointer"
+                                  >
+                                    <Globe className="h-3.5 w-3.5" />
+                                    Website
+                                    <SquareArrowOutUpRight className="h-3.5 w-3.5" />
+                                  </a>
+                                ) : (
+                                  <div className="inline-flex items-center font-medium gap-1 text-primary">
+                                    <Globe className="h-3.5 w-3.5" />
+                                    Website
+                                    <SquareArrowOutUpRight className="h-3.5 w-3.5" />
+                                  </div>
+                                )}
 
-                                {/* {sponsor.linkdinUrl && ( */}
-                                <a
-                                  href={sponsor?.linkdinUrl || "#"}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex items-center font-medium gap-1 text-primary hover:underline transition-colors cursor-pointer"
-                                >
-                                  LinkedIn
-                                  <SquareArrowOutUpRight className="h-3.5 w-3.5" />
-                                </a>
+                                {/* LINKEDIN */}
+                                {sponsor?.linkdinUrl ? (
+                                  <a
+                                    href={sponsor.linkdinUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center font-medium gap-1 text-primary hover:underline transition-colors cursor-pointer"
+                                  >
+                                    LinkedIn
+                                    <SquareArrowOutUpRight className="h-3.5 w-3.5" />
+                                  </a>
+                                ) : (
+                                  <div className="inline-flex items-center font-medium gap-1 text-primary">
+                                    LinkedIn
+                                    <SquareArrowOutUpRight className="h-3.5 w-3.5" />
+                                  </div>
+                                )}
                                 {/* )} */}
 
                                 {sponsor.contactEmail && (
@@ -724,8 +782,15 @@ export function AdminSponsorsView() {
                                 variant="secondary"
                                 size="sm"
                                 className="text-xs border px-2 py-1"
+                                onClick={() => handleAIPopulate(sponsor.id)}
+                                disabled={populatingId === sponsor.id}
                               >
-                                <Sparkles /> AI Populate
+                                {populatingId === sponsor.id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Sparkles className="h-3.5 w-3.5" />
+                                )}
+                                AI Populate
                               </Button>
                               <Button
                                 variant="secondary"
@@ -738,11 +803,13 @@ export function AdminSponsorsView() {
                             </div>
                           </div>
                           <div className="text-muted-foreground">
-                            <p>{sponsor?.description || "This is example."}</p>
+                            <p>{sponsor?.description || "Description"}</p>
                           </div>
                           <div className="flex items-center gap-2 text-muted-foreground">
                             <Newspaper className="h-4 w-4" />
-                            <span>Event Participation ({eventList.length})</span>
+                            <span>
+                              Event Participation ({eventList.length})
+                            </span>
                           </div>
                           <div className="space-y-1">
                             {eventList.map((evt, idx) => (

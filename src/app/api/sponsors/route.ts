@@ -11,7 +11,6 @@ import {
 } from "@/lib/kdl";
 import { getToken, getCachedKamanUser, dlog } from "@/lib/auth";
 
-const SPONSORS_TABLE = TABLES.find((t) => t.table_name === "sponsors");
 const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 
 interface EventInfo {
@@ -34,6 +33,8 @@ interface SponsorOutput {
   logo_url: string | null;
   website_url: string | null;
   contactEmail: string | null;
+  linkdinUrl: string | null;
+  contact_number: string | null;
   description: string | null;
   tier: string | null;
   merged_count: number;
@@ -171,8 +172,10 @@ export async function GET(request: NextRequest) {
             s.event_id,
             s.name,
             s.logo_url,
-            s.website_url,
-            s."contactEmail",
+            COALESCE(sp.website_url, s.website_url) AS website_url,
+            sp.email AS "contactEmail",
+            sp.linkdin_url AS linkdin_url,
+            sp.contact_number AS contact_number,
             s.changed,
             s.description,
             s.created_at,
@@ -185,6 +188,14 @@ export async function GET(request: NextRequest) {
           FROM "main"."sponsors" s
           LEFT JOIN "main"."mapping_tier_name" mtn ON s.tier = mtn.found_name
           LEFT JOIN "main"."tiers" t ON t.id = mtn.tier_id
+          LEFT JOIN (
+            SELECT sponsor_id, linkdin_url, email, website_url, contact_number,
+                   ROW_NUMBER() OVER (
+                     PARTITION BY sponsor_id
+                     ORDER BY updated_at DESC, id DESC
+                   ) AS rn
+            FROM "main"."sponsor_profile"
+          ) sp ON sp.sponsor_id = s.id AND sp.rn = 1
           WHERE ${isCanonical}
           ${cteExtraWhere}
           ORDER BY s.created_at DESC, s.id DESC
@@ -376,6 +387,8 @@ export async function GET(request: NextRequest) {
               logo_url: (row.logo_url as string) ?? null,
               website_url: (row.website_url as string) ?? null,
               contactEmail: (row.contactEmail as string) ?? null,
+              linkdinUrl: (row.linkdin_url as string) ?? null,
+              contact_number: (row.contact_number as string) ?? null,
               description: (row.description as string) ?? null,
               tier: (row.mapped_tier_name as string) ?? null,
               merged_count: Number(row.merged_count ?? 0),
@@ -439,8 +452,10 @@ export async function GET(request: NextRequest) {
             s.event_id,
             s.name,
             s.logo_url,
-            s.website_url,
-            s."contactEmail",
+            COALESCE(sp.website_url, s.website_url) AS website_url,
+            COALESCE(sp.email, s."contactEmail") AS "contactEmail",
+            sp.linkdin_url AS linkdin_url,
+            sp.contact_number AS contact_number,
             s.description,
             s.created_at,
             s.updated_at,
@@ -453,6 +468,14 @@ export async function GET(request: NextRequest) {
           INNER JOIN "main"."sponsors" s ON s.id = rs.canonical_id
           LEFT JOIN "main"."mapping_tier_name" mtn ON s.tier = mtn.found_name
           LEFT JOIN "main"."tiers" t ON t.id = mtn.tier_id
+          LEFT JOIN (
+            SELECT sponsor_id, linkdin_url, email, website_url, contact_number,
+                   ROW_NUMBER() OVER (
+                     PARTITION BY sponsor_id
+                     ORDER BY updated_at DESC, id DESC
+                   ) AS rn
+            FROM "main"."sponsor_profile"
+          ) sp ON sp.sponsor_id = s.id AND sp.rn = 1
           WHERE 1=1
           ${cteExtraWhere}
           ORDER BY s.created_at DESC, s.id DESC
@@ -571,6 +594,8 @@ export async function GET(request: NextRequest) {
               logo_url: (row.logo_url as string) ?? null,
               website_url: (row.website_url as string) ?? null,
               contactEmail: (row.contactEmail as string) ?? null,
+              linkdinUrl: (row.linkdin_url as string) ?? null,
+              contact_number: (row.contact_number as string) ?? null,
               description: (row.description as string) ?? null,
               tier: (row.mapped_tier_name as string) ?? null,
               merged_count: Number(row.merged_count ?? 0),
@@ -624,7 +649,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const token: any = await getToken();
+    const token = await getToken();
 
     if (!token) {
       return NextResponse.json(
@@ -698,76 +723,180 @@ export async function POST(request: NextRequest) {
 export async function PUT(request: NextRequest) {
   try {
     const body = await request.json();
-
+   const lakehouse = process.env.KDL_LAKEHOUSE || "mazeevents";
+    // =====================================================
+    // VALIDATION
+    // =====================================================
     if (!body.id) {
       return NextResponse.json(
         { error: "Sponsor ID is required" },
-        { status: 400 },
+        { status: 400 }
       );
     }
 
+    // =====================================================
+    // AUTH
+    // =====================================================
     const token = await getToken();
 
     if (!token) {
       return NextResponse.json(
         { error: "Authentication required" },
-        { status: 401 },
+        { status: 401 }
       );
     }
 
     const kaman = getKamanClient(token);
 
-    const existing = await kaman.kdl.query({
+    // =====================================================
+    // ENSURE sponsor_profile TABLE EXISTS
+    // =====================================================
+    const profileTableExists = await tableExists(token, "main", "sponsor_profile");
+    if (!profileTableExists) {
+      const profileTableDef = TABLES.find((t) => t.table_name === "sponsor_profile");
+      if (profileTableDef) {
+        await createTable(token, profileTableDef);
+      }
+    }
+
+    // =====================================================
+    // CHECK SPONSOR EXISTS
+    // =====================================================
+    const sponsorResult = await kaman.kdl.query({
       lakeName: KDL_LAKEHOUSE,
       schemaName: "main",
       tableName: "sponsors",
       where: `id = ${body.id}`,
     });
-    dlog("===============existing===============", existing);
 
-
-
-    if (existing.data.length === 0) {
-      return NextResponse.json({ error: "Sponsor not found" }, { status: 404 });
-    }
-
-    const success = await updateInKDL(
-      token as string,
-      "sponsors",
-      {
-        name: body.name,
-        logo_url: body.logo_url,
-        tier: body.tier,
-        website_url: body.website_url,
-
-        // NEW COLUMNS
-        linkdinUrl: body.linkdinUrl,
-        contactEmail: body.contactEmail,
-        description: body.description,
-
-        changed: body.changed ?? false,
-
-        updated_at: new Date().toISOString(),
-      },
-      `id = ${body.id}`,
+    console.log(
+      "===============sponsorResult===============",
+      sponsorResult
     );
 
-    if (!success) {
+    if (
+      !sponsorResult.data ||
+      sponsorResult.data.length === 0
+    ) {
       return NextResponse.json(
-        { error: "Failed to update sponsor" },
-        { status: 500 },
+        { error: "Sponsor not found" },
+        { status: 404 }
+      );
+    }
+
+    // =====================================================
+    // CHECK sponsor_profile EXISTS
+    // =====================================================
+    const existingProfile = await kaman.kdl.query({
+      lakeName: KDL_LAKEHOUSE,
+      schemaName: "main",
+      tableName: "sponsor_profile",
+      where: `sponsor_id = ${body.id}`,
+    });
+
+    console.log(
+      "===============existingProfile===============",
+      existingProfile
+    );
+
+    const now = new Date().toISOString();
+
+    // =====================================================
+    // IF PROFILE EXISTS → UPDATE
+    // =====================================================
+    if (
+      existingProfile.data &&
+      existingProfile.data.length > 0
+    ) {
+      const success = await updateInKDL(
+        token as string,
+        "sponsor_profile",
+        {
+          website_url: body.website_url,
+
+          // PROFILE DATA
+          linkdin_url: body.linkdinUrl,
+          email: body.contactEmail,
+          contact_number: body.contactNumber,
+
+          updated_at: now,
+        },
+        `sponsor_id = ${body.id}`
+      );
+
+      if (!success) {
+        return NextResponse.json(
+          { error: "Failed to update sponsor profile" },
+          { status: 500 }
+        );
+      }
+
+      return NextResponse.json({
+        message: "Sponsor profile updated successfully",
+        action: "updated",
+      });
+    }
+
+    // =====================================================
+    // PROFILE DOES NOT EXIST → INSERT
+    // =====================================================
+    // Let database auto-increment the id by not specifying it
+
+    // =====================================================
+    // INSERT NEW PROFILE
+    // =====================================================
+       const lastRow = await getLastInsertedRow(token, lakehouse, "sponsor_profile", "main");
+      console.log("==========lastrow==============");
+      console.log(lastRow);
+      console.log("==========lastrow==============");
+      const lastIdRaw = lastRow?.id;
+      const lastId = typeof lastIdRaw === "number" ? lastIdRaw : Number(lastIdRaw || 0);
+      const nextId = Number.isFinite(lastId) ? lastId + 1 : 1;
+       console.log("==========nextId==============");
+      console.log(nextId);
+      console.log("==========nextId==============");
+    const insertSuccess = await insertIntoKDL(
+      token,
+      "sponsor_profile",
+      [
+        {
+          id: nextId,
+          sponsor_id: body.id,
+
+          website_url: body.website_url,
+
+          // PROFILE DATA
+          linkdin_url: body.linkdinUrl,
+          email: body.contactEmail,
+          contact_number: body.contactNumber,
+
+          created_at: now,
+          updated_at: now,
+        },
+      ]
+    );
+
+    if (!insertSuccess) {
+      return NextResponse.json(
+        { error: "Failed to insert sponsor profile" },
+        { status: 500 }
       );
     }
 
     return NextResponse.json({
-      message: "Sponsor updated successfully",
+      message: "Sponsor profile created successfully",
+      action: "inserted",
     });
+
   } catch (error) {
-    console.error("Error updating sponsor:", error);
+    console.error(
+      "Error updating sponsor profile:",
+      error
+    );
 
     return NextResponse.json(
-      { error: "Failed to update sponsor" },
-      { status: 500 },
+      { error: "Failed to update sponsor profile" },
+      { status: 500 }
     );
   }
 }
