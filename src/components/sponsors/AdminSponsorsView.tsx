@@ -439,8 +439,13 @@ export function AdminSponsorsView() {
     console.log("=============>handleMerger");
     if (!mergingSponsor || !mergeTargetId) return;
 
-    const targetSponsor = sponsors.find((s) => String(s.id) === mergeTargetId);
-    if (!targetSponsor) return;
+    const targetSponsor = mergeDropdownSponsors.find(
+      (s) => String(s.id) === mergeTargetId,
+    );
+    if (!targetSponsor) {
+      toast.error("Selected sponsor not found. Please reopen the dialog.");
+      return;
+    }
 
     setMergeLoading(true);
     try {
