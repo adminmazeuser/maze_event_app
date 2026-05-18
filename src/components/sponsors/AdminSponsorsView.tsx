@@ -89,7 +89,7 @@ interface Sponsor {
   updated_at: string;
   merged_count?: number;
   events?: SponsorEvent[];
-  contact_number:any
+  contact_number: any;
 }
 
 interface PaginationData {
@@ -329,6 +329,7 @@ export function AdminSponsorsView() {
   // Edit Profile modal
   const [editingSponsor, setEditingSponsor] = useState<Sponsor | null>(null);
   const [editForm, setEditForm] = useState({
+    website_url: "",
     linkdinUrl: "",
     contactEmail: "",
     logo_url: "",
@@ -485,6 +486,7 @@ export function AdminSponsorsView() {
   const openEditModal = (sponsor: Sponsor) => {
     setEditingSponsor(sponsor);
     setEditForm({
+      website_url: sponsor.website_url || "",
       linkdinUrl: sponsor.linkdinUrl || "",
       contactEmail: sponsor.contactEmail || "",
       logo_url: sponsor.logo_url || "",
@@ -496,6 +498,7 @@ export function AdminSponsorsView() {
   const closeEditModal = () => {
     setEditingSponsor(null);
     setEditForm({
+      website_url: "",
       linkdinUrl: "",
       contactEmail: "",
       logo_url: "",
@@ -516,7 +519,7 @@ export function AdminSponsorsView() {
           id: editingSponsor.id,
           name: editingSponsor.name,
           tier: editingSponsor.tier,
-          website_url: editingSponsor.website_url,
+          website_url: editForm.website_url,
           changed: editingSponsor.changed,
           linkdinUrl: editForm.linkdinUrl,
           contactEmail: editForm.contactEmail,
@@ -693,7 +696,12 @@ export function AdminSponsorsView() {
                                           className="inline-flex items-center font-medium gap-1 text-primary hover:underline transition-colors cursor-pointer"
                                         >
                                           <Globe className="h-3.5 w-3.5" />
-                                          Website
+
+                                          {sponsor.website_url.replace(
+                                            /^https?:\/\//,
+                                            "",
+                                          )}
+
                                           <SquareArrowOutUpRight className="h-3.5 w-3.5" />
                                         </a>
                                       </TooltipTrigger>
@@ -722,6 +730,7 @@ export function AdminSponsorsView() {
                                           rel="noopener noreferrer"
                                           className="inline-flex items-center font-medium gap-1 text-primary hover:underline transition-colors cursor-pointer"
                                         >
+                                          {/* {sponsor.linkdinUrl ? sponsor.linkdinUrl :"LinkedIn"} */}
                                           LinkedIn
                                           <SquareArrowOutUpRight className="h-3.5 w-3.5" />
                                         </a>
@@ -740,7 +749,7 @@ export function AdminSponsorsView() {
                                     </div>
                                   )}
                                 </TooltipProvider>
-                                {/* )} */}
+                              
 
                                 {sponsor.contactEmail && (
                                   <a
@@ -1024,6 +1033,18 @@ export function AdminSponsorsView() {
           </DialogHeader>
 
           <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <Label htmlFor="edit-website">Website URL</Label>
+              <Input
+                id="edit-website"
+                value={editForm.website_url}
+                onChange={(e) =>
+                  setEditForm({ ...editForm, website_url: e.target.value })
+                }
+                placeholder="https://example.com"
+              />
+            </div>
+
             <div className="space-y-2">
               <Label htmlFor="edit-linkedin">LinkedIn URL</Label>
               <Input

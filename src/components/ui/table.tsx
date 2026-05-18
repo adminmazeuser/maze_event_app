@@ -28,12 +28,13 @@ const Table = React.forwardRef<HTMLTableElement, TableProps>(
     <TableContext.Provider value={{ stickyHeader }}>
       <div
         className={cn(
-          "relative w-full overflow-auto",
-          fill && "flex-1 min-h-0",
+          "relative w-full",
+          fill && "flex-1 min-h-0 overflow-y-auto overflow-x-auto",
+          !fill && "overflow-auto",
           containerClassName,
         )}
       >
-        <table ref={ref} className={cn("w-full caption-bottom text-sm", className)} {...props} />
+        <table ref={ref} className={cn("w-full caption-bottom text-sm table-fixed", className)} {...props} />
       </div>
     </TableContext.Provider>
   ),
@@ -41,7 +42,13 @@ const Table = React.forwardRef<HTMLTableElement, TableProps>(
 Table.displayName = "Table";
 
 const TableHeader = React.forwardRef<HTMLTableSectionElement, React.HTMLAttributes<HTMLTableSectionElement>>(
-  ({ className, ...props }, ref) => <thead ref={ref} className={cn("[&_tr]:border-b", className)} {...props} />,
+  ({ className, ...props }, ref) => (
+    <thead 
+      ref={ref} 
+      className={cn("[&_tr]:border-b", className)} 
+      {...props} 
+    />
+  )
 );
 TableHeader.displayName = "TableHeader";
 
@@ -74,15 +81,15 @@ const TableHead = React.forwardRef<HTMLTableCellElement, React.ThHTMLAttributes<
   ({ className, ...props }, ref) => {
     const { stickyHeader } = React.useContext(TableContext);
     return (
-    <th
-      ref={ref}
-      className={cn(
-        "h-12 px-4 text-left align-middle font-medium text-muted-foreground [&:has([role=checkbox])]:pr-0",
-        stickyHeader && "sticky top-0 z-10 bg-background",
-        className,
-      )}
-      {...props}
-    />
+      <th
+        ref={ref}
+        className={cn(
+          "h-12 px-4 text-left align-middle font-medium text-muted-foreground [&:has([role=checkbox])]:pr-0",
+          stickyHeader && "sticky top-0 z-10 bg-background",
+          className,
+        )}
+        {...props}
+      />
     );
   },
 );

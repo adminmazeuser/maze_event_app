@@ -83,21 +83,19 @@ export function EventsTable({
   loading,
 }: EventsTableProps) {
   return (
-    <div className="h-full min-h-0 flex flex-col">
-      <div className="rounded-lg border overflow-hidden flex-1 min-h-0">
-        <div className="overflow-x-auto overflow-y-auto min-h-0">
-          <Table containerClassName="overflow-visible">
-            <TableHeader className="sticky top-0 z-20 bg-background border-b">
-              <TableRow>
-                <TableHead className="text-left font-semibold text-foreground w-10"></TableHead>
-                <TableHead className="text-left w-72 font-semibold text-foreground">Event</TableHead>
-                <TableHead className="text-right font-semibold text-foreground whitespace-nowrap">Start Date</TableHead>
-                <TableHead className="text-right font-semibold text-foreground">Location</TableHead>
-                <TableHead className="text-right font-semibold text-foreground">Status</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {loading ? (
+    <div className="h-full min-h-0 flex flex-col rounded-lg border bg-card">
+      <Table containerClassName="overflow-visible">
+        <TableHeader className="sticky top-0 z-20 bg-background border-b">
+          <TableRow className="bg-muted/40 hover:bg-muted/40">
+            <TableHead className="text-left font-semibold text-foreground w-10"></TableHead>
+            <TableHead className="text-left w-72 font-semibold text-foreground">Event</TableHead>
+            <TableHead className="text-right font-semibold text-foreground whitespace-nowrap">Start Date</TableHead>
+            <TableHead className="text-right font-semibold text-foreground">Location</TableHead>
+            <TableHead className="text-right font-semibold text-foreground">Status</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+            {loading ? (
                 Array.from({ length: 5 }).map((_, i) => <TableRowSkeleton key={i} />)
               ) : events.length === 0 ? (
                 <EmptyState />
@@ -166,8 +164,6 @@ export function EventsTable({
               )}
             </TableBody>
           </Table>
-        </div>
-      </div>
     </div>
   );
 }

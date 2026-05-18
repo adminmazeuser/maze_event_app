@@ -45,24 +45,55 @@ console.log(signupPayload,"==================sign payload.");
           "Content-Type": "application/json",
           Authorization: `Bearer ${kaman.token}`,
         },
+        validateStatus: () => true,
       },
     );
-console.log("Sign up response",signupResponse);
+    console.log("Sign up response status:", signupResponse.status);
+    console.log("Sign up response data:", signupResponse.data);
 
-    // Step 3: Store user in local KDL database (optional, for local tracking)
+    if (signupResponse.status >= 400 || signupResponse.data?.success === false) {
+      return NextResponse.json(
+        {
+          message:
+            signupResponse.data?.message ||
+            signupResponse.data?.error ||
+            "Failed to send invitation",
+          success: false,
+          // signupResponse: signupResponse.data,
+        },
+        { status: signupResponse.status >= 400 ? signupResponse.status : 400 },
+      );
+    }
+
     return NextResponse.json(
       {
         message:
           "Invitation sent successfully. Please check your email to accept the invitation and set your password.",
-        signupResponse: signupResponse.data, // ✅ FIX HERE
+        success: true,
+        signupResponse: signupResponse.data,
       },
       { status: 201 },
     );
-  } catch (error) {
-    console.error("[Signup] Error:", error);
+  } catch (error: unknown) {
+    const axiosError = axios.isAxiosError(error) ? error : null;
+    const responseData = axiosError?.response?.data as
+      | { message?: string; error?: string }
+      | undefined;
+    const errorMessage =
+      error instanceof Error ? error.message : "Internal server error";
+
+    console.error("[Signup] Error:", responseData || errorMessage);
+
     return NextResponse.json(
-      { error: "Internal server error" },
-      { status: 500 },
+      {
+        message:
+          responseData?.message ||
+          responseData?.error ||
+          errorMessage,
+        success: false,
+        error: responseData,
+      },
+      { status: axiosError?.response?.status || 500 },
     );
   }
 }

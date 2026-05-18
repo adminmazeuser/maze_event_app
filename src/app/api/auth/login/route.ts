@@ -12,6 +12,21 @@ interface User {
   companyId: string;
   companyName: string;
 }
+
+function extractKamanError(error: unknown): { message: string; status: number } {
+  const err = error as { status?: number; body?: unknown; message?: string };
+  const status = typeof err?.status === "number" ? err.status : 401;
+  const body = err?.body;
+  let message: string | undefined;
+  if (body && typeof body === "object") {
+    const b = body as { error?: string; message?: string };
+    message = b.error || b.message;
+  } else if (typeof body === "string") {
+    message = body;
+  }
+  if (!message) message = err?.message || "Authentication failed";
+  return { message, status };
+}
 export async function POST(request: NextRequest) {
   
   try {
@@ -82,24 +97,20 @@ export async function POST(request: NextRequest) {
           }
 
           // If only one org, try to sign in directly
-
-          const signInResult = await kaman.users.signIn({
-            email,
-            password,
-            clientId: mazeOrganization.id,
-          });
-          console.log("================signInResult   ==================");
-          console.log(signInResult);
-
-          console.log("================signInResult==================");
-          console.log("================signInResult.user   ==================");
-          console.log(signInResult.user);
-          console.log(signInResult.user.roles);
-
-          console.log("================signInResult.user==================");
+          let signInResult;
+          try {
+            signInResult = await kaman.users.signIn({
+              email,
+              password,
+              clientId: mazeOrganization.id,
+            });
+          } catch (signInError) {
+            console.error("Sign in error:", signInError);
+            const { message, status } = extractKamanError(signInError);
+            return NextResponse.json({ error: message }, { status });
+          }
 
           const token = getAccessToken(signInResult);
-         
 
           const user: User = {
             id: String(signInResult.user.id),
@@ -116,27 +127,18 @@ export async function POST(request: NextRequest) {
               signInResult.organization?.name ||
               verifyResult.organizations[0].name,
           };
- 
+
           const response = NextResponse.json({
             user,
             message: "Login successful",
           });
           setAuthCookies(response, token, user);
           return response;
-
-          // Multiple orgs - return them for user to choose
-          return NextResponse.json({
-            needsOrganization: true,
-            organizations: verifyResult.organizations,
-            message: "Please select an organization",
-          });
         }
       } catch (error) {
         console.error("Verify email error:", error);
-        return NextResponse.json(
-          { error: "Authentication failed" },
-          { status: 401 },
-        );
+        const { message, status } = extractKamanError(error);
+        return NextResponse.json({ error: message }, { status });
       }
     }
 
@@ -169,10 +171,8 @@ export async function POST(request: NextRequest) {
       return response;
     } catch (error) {
       console.error("Sign in error:", error);
-      return NextResponse.json(
-        { error: "Invalid credentials" },
-        { status: 401 },
-      );
+      const { message, status } = extractKamanError(error);
+      return NextResponse.json({ error: message }, { status });
     }
   } catch (error) {
     console.error("Login error:", error);

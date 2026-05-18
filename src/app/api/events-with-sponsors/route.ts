@@ -177,40 +177,55 @@ export async function GET(request: NextRequest) {
      */
 
     const sponsorsSQL = `
-      SELECT
-        s.id,
-        s.event_id,
-        s.name,
-        s.logo_url,
-        s.tier,
-        s.website_url,
-        s.changed,
-        s."linkdinUrl",
-        s."contactEmail",
-        s.mapped_sponsor_name,
-        s.created_at,
-        s.updated_at,
+     SELECT
+    s.id,
+    s.event_id,
+    s.name,
+    s.logo_url,
 
-        e.name AS event_name,
-        e.location,
-        e.start_date,
-        e.end_date,
-        e.status,
+    COALESCE(t.tier_name, s.tier) AS tier,
 
-        ue.user_id,
-        ue.subscribed_at,
+    COALESCE(sp.website_url, s.website_url) AS website_url,
 
-        COUNT(*) OVER() AS total_count
+    s.changed,
 
-      FROM "main"."sponsors" s
+    COALESCE(sp.linkdin_url, s."linkdinUrl") AS "linkdinUrl",
 
-      INNER JOIN "main"."events" e
-        ON s.event_id = e.id
+    COALESCE(sp.email, s."contactEmail") AS "contactEmail",
 
-      INNER JOIN "main"."user_events" ue
-        ON ue.event_id = e.id
+    s.mapped_sponsor_name,
+    s.created_at,
+    s.updated_at,
 
-      ${whereClause}
+    e.name AS event_name,
+    e.location,
+    e.start_date,
+    e.end_date,
+    e.status,
+
+    ue.user_id,
+    ue.subscribed_at,
+
+    COUNT(*) OVER() AS total_count
+
+FROM "main"."sponsors" s
+
+LEFT JOIN "main"."sponsor_profile" sp
+    ON sp.sponsor_id = s.id
+
+LEFT JOIN "main"."mapping_tier_name" tm
+    ON LOWER(s.tier) = LOWER(tm.found_name)
+
+LEFT JOIN "main"."tiers" t
+    ON tm.tier_id = t.id
+
+INNER JOIN "main"."events" e
+    ON s.event_id = e.id
+
+INNER JOIN "main"."user_events" ue
+    ON ue.event_id = e.id
+
+ ${whereClause}
 
       ORDER BY
         CAST(s.id AS INTEGER) ASC

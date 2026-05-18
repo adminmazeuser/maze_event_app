@@ -58,8 +58,17 @@ export async function GET(request: NextRequest) {
     const eventName = searchParams.get("eventName")?.trim() || null;
     const startDate = searchParams.get("startDate")?.trim() || null;
     const endDate = searchParams.get("endDate")?.trim() || null;
+    const includePast = searchParams.get("includePast") === "true";
 
-  console.log({ page, limit, offset, tier, changed, search, status });
+    const eventIdsParam = searchParams.get("eventIds")?.trim() || null;
+    const requestedEventIds: number[] = eventIdsParam
+      ? eventIdsParam
+          .split(",")
+          .map((s) => Number(s.trim()))
+          .filter((n) => Number.isFinite(n) && n > 0)
+      : [];
+
+  console.log({ page, limit, offset, tier, changed, search, status, includePast, requestedEventIds });
 
     /**
      * ============================================================
@@ -165,7 +174,7 @@ export async function GET(request: NextRequest) {
     throw error;
   }
 
-  const eventIds = ((subscriberEventsResult?.data || []) as unknown[]).map(
+  const subscribedEventIds = ((subscriberEventsResult?.data || []) as unknown[]).map(
     (row) => {
       const rowData = row as Record<string, unknown>;
       return Number(rowData.event_id);
@@ -174,11 +183,17 @@ export async function GET(request: NextRequest) {
 
   console.log(
     "[Sponsors API] Subscriber event IDs:",
-    eventIds,
+    subscribedEventIds,
   );
 
-  // Return empty if subscriber has no subscribed events
-  if (eventIds.length === 0) {
+  // If the caller passed `eventIds`, intersect with the subscriber's
+  // subscriptions so a subscriber can never query events they don't own.
+  const effectiveEventIds = requestedEventIds.length
+    ? subscribedEventIds.filter((id) => requestedEventIds.includes(id))
+    : subscribedEventIds;
+
+  // Return empty if subscriber has no matching events
+  if (effectiveEventIds.length === 0) {
     return NextResponse.json({
       data: [],
       pagination: {
@@ -191,11 +206,17 @@ export async function GET(request: NextRequest) {
   }
 
   // Step 2: Get paginated events for subscriber's events, including those without sponsors
-  const eventIdPlaceholders = eventIds.join(", ");
+  const eventIdPlaceholders = effectiveEventIds.join(", ");
 
   const filters: string[] = [
     `e.id IN (${eventIdPlaceholders})`,
   ];
+
+  // When `includePast` is false, exclude Completed events. An explicit
+  // `status` filter (if set) takes precedence below.
+  if (!includePast && !status) {
+    filters.push(`e.status IN ('Active', 'Upcoming')`);
+  }
 
   // Sponsor Tier Filter
   if (tier) {
@@ -225,16 +246,10 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  // Global Search
+  // Subscriber search → sponsor name only.
   if (search) {
-    filters.push(`
-      (
-        LOWER(COALESCE(s.name, '')) LIKE LOWER('%${search.replace(/'/g, "''")}%')
-        OR LOWER(COALESCE(t.tier_name, s.tier, '')) LIKE LOWER('%${search.replace(/'/g, "''")}%')
-        OR LOWER(e.name) LIKE LOWER('%${search.replace(/'/g, "''")}%')
-        OR s.id IS NULL
-      )
-    `);
+    const escaped = search.replace(/'/g, "''");
+    filters.push(`LOWER(COALESCE(s.name, '')) LIKE LOWER('%${escaped}%')`);
   }
 
   // Event Date Range Filter
@@ -253,7 +268,7 @@ export async function GET(request: NextRequest) {
     : "";
 
   const sponsorsCountSQL = `
-    SELECT COUNT(DISTINCT e.id) AS total
+    SELECT COUNT(DISTINCT s.id) AS total
     FROM "${schema}"."${table}" e
 
     LEFT JOIN "${schema}"."sponsors" s
@@ -408,15 +423,44 @@ export async function GET(request: NextRequest) {
 
     const eventFilters: string[] = [];
 
+    if (requestedEventIds.length) {
+      eventFilters.push(`e.id IN (${requestedEventIds.join(", ")})`);
+    }
+
+    // Admin search → sponsor name OR sponsor tier OR event name, and also
+    // keep events that have no sponsors at all (so admins can find empty
+    // events while searching).
     if (search) {
       const escapedSearch = search.replace(/'/g, "''");
-      eventFilters.push(
-        `(LOWER(e.name) LIKE LOWER('%${escapedSearch}%') OR LOWER(e.location) LIKE LOWER('%${escapedSearch}%'))`,
-      );
+      eventFilters.push(`(
+        LOWER(e.name) LIKE LOWER('%${escapedSearch}%')
+        OR LOWER(COALESCE(e.location, '')) LIKE LOWER('%${escapedSearch}%')
+        OR EXISTS (
+          SELECT 1 FROM "${schema}"."sponsors" s
+          WHERE s.event_id = e.id
+            AND (
+              LOWER(COALESCE(s.name, '')) LIKE LOWER('%${escapedSearch}%')
+              OR LOWER(COALESCE(s.tier, '')) LIKE LOWER('%${escapedSearch}%')
+            )
+        )
+        OR NOT EXISTS (
+          SELECT 1 FROM "${schema}"."sponsors" s WHERE s.event_id = e.id
+        )
+      )`);
     }
 
     if (status) {
       eventFilters.push(`e.status = '${status}'`);
+    } else if (!includePast) {
+      eventFilters.push(`e.status IN ('Active', 'Upcoming')`);
+    }
+
+    if (startDate && endDate) {
+      const escapedStart = startDate.replace(/'/g, "''");
+      const escapedEnd = endDate.replace(/'/g, "''");
+      eventFilters.push(
+        `(e.start_date BETWEEN '${escapedStart}' AND '${escapedEnd}' OR e.end_date BETWEEN '${escapedStart}' AND '${escapedEnd}')`,
+      );
     }
 
     const whereClause = eventFilters.length

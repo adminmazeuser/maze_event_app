@@ -14,6 +14,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
   ExternalLink,
   Calendar,
   Loader2,
@@ -21,6 +27,8 @@ import {
   ChevronDown,
   ChevronUp,
   Globe,
+  Mail,
+  SquareArrowOutUpRight,
 } from "lucide-react";
 import {
   Select,
@@ -116,7 +124,8 @@ export function SubscriberSponsorsView() {
       const res = await fetchWithAuth(
         `/api/events-with-sponsors?${subscriberQueryString}`,
       );
-      if (!res.ok) return { sponsors: [], pagination: { total: 0, totalPages: 0 } };
+      if (!res.ok)
+        return { sponsors: [], pagination: { total: 0, totalPages: 0 } };
       return res.json();
     },
     placeholderData: (prev) => prev,
@@ -191,17 +200,15 @@ export function SubscriberSponsorsView() {
       const totalPages: number = data.pagination?.totalPages ?? 0;
       const nextPage = sponsorsOptionsPage + 1;
       setSponsorsOptionsPage(nextPage);
-      setSponsorsOptionsHasMore(totalPages > 0 ? nextPage <= totalPages : rows.length > 0);
+      setSponsorsOptionsHasMore(
+        totalPages > 0 ? nextPage <= totalPages : rows.length > 0,
+      );
     } catch (error) {
       console.error("Error loading sponsor options:", error);
     } finally {
       setSponsorsOptionsLoadingMore(false);
     }
-  }, [
-    sponsorsOptionsHasMore,
-    sponsorsOptionsLoadingMore,
-    sponsorsOptionsPage,
-  ]);
+  }, [sponsorsOptionsHasMore, sponsorsOptionsLoadingMore, sponsorsOptionsPage]);
 
   useEffect(() => {
     // initial load for dropdown options
@@ -418,22 +425,72 @@ export function SubscriberSponsorsView() {
                                 </h3>
                                 <div className="flex flex-wrap gap-3 text-sm mt-2">
                                   {/* {sponsor.website_url ? ( */}
-                                  <a
-                                    href={sponsor.website_url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 text-primary hover:underline"
-                                  >
-                                    <Globe className="h-3.5 w-3.5" />
-                                    Website
-                                    <ExternalLink className="h-3.5 w-3.5" />
-                                  </a>
-                                  {/* ) : (
-                                    <span className="inline-flex items-center gap-1 text-muted-foreground">
-                                      <Globe className="h-3.5 w-3.5" />
-                                      No website
-                                    </span>
-                                  )} */}
+                                  {sponsor.website_url && (
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <a
+                                          href={sponsor.website_url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 text-primary hover:underline transition-colors cursor-pointer"
+                                        >
+                                          <Globe className="h-3.5 w-3.5" />
+
+                                          {sponsor.website_url.replace(
+                                            /^https?:\/\//,
+                                            "",
+                                          )}
+
+                                          <ExternalLink className="h-3.5 w-3.5" />
+                                        </a>
+                                      </TooltipTrigger>
+
+                                      <TooltipContent>
+                                        <p className="max-w-[250px] break-all">
+                                          {sponsor.website_url}
+                                        </p>
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  )}
+
+                                  {sponsor?.linkdinUrl ? (
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <a
+                                          href={sponsor.linkdinUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="inline-flex items-center gap-1 text-primary hover:underline transition-colors cursor-pointer"
+                                        >
+                                          LinkedIn
+                                          <ExternalLink className="h-3.5 w-3.5" />
+                                        </a>
+                                      </TooltipTrigger>
+
+                                      <TooltipContent>
+                                        <p className="max-w-[400px] break-all">
+                                          {sponsor.linkdinUrl}
+                                        </p>
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  ) : (
+                                    <div className="inline-flex items-center  gap-1 text-primary">
+                                      LinkedIn
+                                      <ExternalLink className="h-3.5 w-3.5" />
+                                    </div>
+                                  )}
+                                  {sponsor.contactEmail && (
+                                    <a
+                                      href={`mailto:${sponsor.contactEmail}`}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 text-primary hover:underline"
+                                    >
+                                      <Mail className="h-3.5 w-3.5" />
+                                      {sponsor.contactEmail}
+                                      <ExternalLink className="h-3.5 w-3.5" />
+                                    </a>
+                                  )}
                                 </div>
                               </div>
                             </div>

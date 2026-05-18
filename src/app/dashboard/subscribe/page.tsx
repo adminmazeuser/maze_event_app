@@ -349,7 +349,6 @@ export default function SubscribePage() {
           )}
         </div>
 
-        {/* Fixed pagination footer */}
         {!loading && filteredEvents.length > 0 && (
           <div className="flex-none border-t bg-muted/20 px-6 py-3">
             <div className="flex items-center justify-between gap-4 flex-wrap">
@@ -386,7 +385,6 @@ export default function SubscribePage() {
           </div>
         )}
 
-        {/* Fixed action footer */}
         {!loading && (
           <div className="flex-none border-t px-6 py-4 bg-muted/20">
             <div className="flex items-center justify-between gap-4 flex-wrap">

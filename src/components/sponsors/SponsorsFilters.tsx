@@ -164,18 +164,18 @@ export function SponsorsFilters({
                       {sponsor.placeholder}
                     </span>
                   ) : (
-                    <span className="flex flex-wrap items-center gap-1.5 min-w-0">
-                      {selectedSponsors.slice(0, 3).map((name) => (
+                    <span className="flex flex-nowrap items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+                      {selectedSponsors.slice(0, 2).map((name) => (
                         <span
                           key={name}
-                          className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-2 py-0.5 text-xs max-w-[140px]"
+                          className="inline-flex items-center gap-1 rounded-full border bg-muted/40 px-2 py-0.5 text-xs min-w-0 shrink max-w-[140px]"
                           title={name}
                         >
                           <span className="truncate">{name}</span>
                           <span
                             role="button"
                             tabIndex={0}
-                            className="ml-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full border bg-background text-muted-foreground hover:text-foreground cursor-pointer"
+                            className="ml-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border bg-background text-muted-foreground hover:text-foreground cursor-pointer"
                             onClick={(e) => {
                               e.stopPropagation();
                               onSelectedSponsorsChange(
@@ -197,9 +197,9 @@ export function SponsorsFilters({
                           </span>
                         </span>
                       ))}
-                      {selectedSponsors.length > 3 ? (
-                        <span className="text-xs text-muted-foreground">
-                          +{selectedSponsors.length - 3} more
+                      {selectedSponsors.length > 2 ? (
+                        <span className="text-xs text-muted-foreground shrink-0 whitespace-nowrap">
+                          +{selectedSponsors.length - 2} more
                         </span>
                       ) : null}
                     </span>

@@ -264,7 +264,8 @@ export function SubscriberEventsView() {
 
       {/* Table */}
       <div className="flex-1 min-h-0 rounded-lg border overflow-hidden bg-card flex flex-col">
-        <Table fill className="min-w-full table-fixed">
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          <Table containerClassName="overflow-visible" className="min-w-full table-fixed">
             <TableHeader className="sticky top-0 z-20 bg-background border-b">
               <TableRow className="bg-muted/40 hover:bg-muted/40">
                 <TableHead className="font-semibold text-foreground">
@@ -389,6 +390,7 @@ export function SubscriberEventsView() {
               )}
             </TableBody>
           </Table>
+        </div>
 
         <div className="border-t px-4 py-3 bg-muted/20">
           <div className="flex items-center justify-between gap-4 flex-wrap">
