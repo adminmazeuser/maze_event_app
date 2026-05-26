@@ -67,6 +67,9 @@ interface EventSponsorsSheetProps {
   sponsors: AdminSponsor[];
   logs: ScrapeLog[];
   loading: boolean;
+  loadingMore?: boolean;
+  hasMore?: boolean;
+  onLoadMore?: () => void;
   scrapingEventId: string | number | null;
   onScrape: (event: AdminEvent) => Promise<void>;
   getEventField: (evt: AdminEvent, field: string) => string;
@@ -86,15 +89,33 @@ export function EventSponsorsSheet({
   sponsors,
   logs,
   loading,
+  loadingMore = false,
+  hasMore = false,
+  onLoadMore,
   scrapingEventId,
   onScrape,
   getEventField,
 }: EventSponsorsSheetProps) {
   const isScraping = scrapingEventId === event?.id;
-console.log("======================>",sponsors)
+
+  // Fire onLoadMore when the user scrolls within ~120px of the bottom of the
+  // sheet's scroll container. The sheet itself is the scrolling element
+  // (overflow-y-auto), so the handler attaches to it directly.
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    if (!onLoadMore || !hasMore || loadingMore || loading) return;
+    const el = e.currentTarget;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 120) {
+      onLoadMore();
+    }
+  };
+
   return (
     <Sheet open={!!event} onOpenChange={(open) => !open && onClose()}>
-      <SheetContent className={cn("sm:max-w-lg overflow-y-auto")}>
+      <SheetContent
+        className={cn("sm:max-w-lg overflow-y-auto")}
+        onScroll={handleScroll}
+      >
         <SheetHeader>
           <SheetTitle>{event?.name} - Sponsors</SheetTitle>
         </SheetHeader>
@@ -243,6 +264,25 @@ console.log("======================>",sponsors)
     </div>
   </div>
 ))}
+
+              {(loadingMore || hasMore) && (
+                <div className="flex items-center justify-center py-3 text-xs text-muted-foreground">
+                  {loadingMore ? (
+                    <>
+                      <Loader2 className="h-4 w-4 mr-2 animate-spin" />
+                      Loading more sponsors...
+                    </>
+                  ) : (
+                    "Scroll to load more"
+                  )}
+                </div>
+              )}
+
+              {!hasMore && !loadingMore && sponsors.length > 0 && (
+                <div className="flex items-center justify-center py-3 text-xs text-muted-foreground/70">
+                  No more sponsors
+                </div>
+              )}
 
               {/* Scrape History */}
               {/* {logs.length > 0 && (

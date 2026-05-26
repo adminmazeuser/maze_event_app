@@ -136,13 +136,22 @@ const deleteEvent = async (id: string | number) => {
   return response.json();
 };
 
+const SHEET_SPONSORS_PAGE_SIZE = 20;
+
 const fetchSponsorsForEvent = async (
   eventId: string | number,
-): Promise<AdminSponsor[]> => {
-  const response = await fetchWithAuth(`/api/sponsors?event_id=${eventId}`);
-  if (!response.ok) return [];
-  const data = await response.json();
-  return data.data || [];
+  page = 1,
+  limit: number = SHEET_SPONSORS_PAGE_SIZE,
+): Promise<{ data: AdminSponsor[]; total: number }> => {
+  const response = await fetchWithAuth(
+    `/api/sponsors?event_id=${eventId}&page=${page}&limit=${limit}`,
+  );
+  if (!response.ok) return { data: [], total: 0 };
+  const json = await response.json();
+  return {
+    data: json.data || [],
+    total: json.pagination?.total ?? (json.data?.length || 0),
+  };
 };
 
 const fetchScrapeLogsForEvent = async (
@@ -190,6 +199,9 @@ export function AdminEventsView() {
   const [editingEvent, setEditingEvent] = useState<AdminEvent | null>(null);
   const [sheetEvent, setSheetEvent] = useState<AdminEvent | null>(null);
   const [sheetSponsors, setSheetSponsors] = useState<AdminSponsor[]>([]);
+  const [sheetSponsorsPage, setSheetSponsorsPage] = useState(1);
+  const [sheetSponsorsHasMore, setSheetSponsorsHasMore] = useState(false);
+  const [sheetSponsorsLoadingMore, setSheetSponsorsLoadingMore] = useState(false);
   const [sheetLogs, setSheetLogs] = useState<ScrapeLog[]>([]);
   const [sheetLoading, setSheetLoading] = useState(false);
   const [scrapingEventId, setScrapingEventId] = useState<
@@ -252,18 +264,53 @@ export function AdminEventsView() {
     setSheetEvent(evt);
     setSheetLoading(true);
     setSheetLogs([]);
+    setSheetSponsors([]);
+    setSheetSponsorsPage(1);
+    setSheetSponsorsHasMore(false);
     try {
-      const [sponsors, logs] = await Promise.all([
-        fetchSponsorsForEvent(evt.id),
+      const [sponsorsRes, logs] = await Promise.all([
+        fetchSponsorsForEvent(evt.id, 1, SHEET_SPONSORS_PAGE_SIZE),
         fetchScrapeLogsForEvent(evt.id),
       ]);
-      setSheetSponsors(sponsors);
+      setSheetSponsors(sponsorsRes.data);
+      setSheetSponsorsHasMore(sponsorsRes.data.length < sponsorsRes.total);
       setSheetLogs(logs);
     } catch {
       setSheetSponsors([]);
+      setSheetSponsorsHasMore(false);
       setSheetLogs([]);
     } finally {
       setSheetLoading(false);
+    }
+  };
+
+  const loadMoreSheetSponsors = async () => {
+    if (
+      !sheetEvent ||
+      sheetSponsorsLoadingMore ||
+      sheetLoading ||
+      !sheetSponsorsHasMore
+    ) {
+      return;
+    }
+    setSheetSponsorsLoadingMore(true);
+    try {
+      const nextPage = sheetSponsorsPage + 1;
+      const { data: more, total } = await fetchSponsorsForEvent(
+        sheetEvent.id,
+        nextPage,
+        SHEET_SPONSORS_PAGE_SIZE,
+      );
+      setSheetSponsors((prev) => {
+        const combined = [...prev, ...more];
+        setSheetSponsorsHasMore(combined.length < total);
+        return combined;
+      });
+      setSheetSponsorsPage(nextPage);
+    } catch {
+      // Allow the user to scroll again to retry; do not flip hasMore off.
+    } finally {
+      setSheetSponsorsLoadingMore(false);
     }
   };
 
@@ -280,12 +327,16 @@ export function AdminEventsView() {
       } else {
         toast.success("Scrape complete: no changes detected");
       }
-      const [sponsors, logs] = await Promise.all([
-        fetchSponsorsForEvent(evt.id),
+      const [sponsorsRes, logs] = await Promise.all([
+        fetchSponsorsForEvent(evt.id, 1, SHEET_SPONSORS_PAGE_SIZE),
         fetchScrapeLogsForEvent(evt.id),
       ]);
       if (sheetEvent && String(sheetEvent.id) === String(evt.id)) {
-        setSheetSponsors(sponsors);
+        setSheetSponsors(sponsorsRes.data);
+        setSheetSponsorsPage(1);
+        setSheetSponsorsHasMore(
+          sponsorsRes.data.length < sponsorsRes.total,
+        );
         setSheetLogs(logs);
       }
       await invalidateEvents();
@@ -640,6 +691,9 @@ export function AdminEventsView() {
         sponsors={sheetSponsors}
         logs={sheetLogs}
         loading={sheetLoading}
+        loadingMore={sheetSponsorsLoadingMore}
+        hasMore={sheetSponsorsHasMore}
+        onLoadMore={loadMoreSheetSponsors}
         scrapingEventId={scrapingEventId}
         onScrape={handleScrape}
         getEventField={getEventField}

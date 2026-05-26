@@ -1,3 +1,4 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { getKamanClient } from "@/lib/kaman";
 import { getToken } from "@/lib/auth";
@@ -7,6 +8,7 @@ import {
   tableExists,
   TABLES,
 } from "@/lib/kdl";
+import sponsorsData from "@/lib/sponsors_Json.json";
 
 const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 const SCRAPE_EXPERT_ID = process.env.SCRAPE_EXPERT_ID || "941_0";
@@ -83,7 +85,7 @@ function sqlVal(val: any): string {
  */
 async function execSQL(kaman: any, sql: string): Promise<boolean> {
   try {
-    console.log(`[Scrape:SQL] ${sql.substring(0, 300)}`);
+    console.log(`[Scrape:SQL] ${sql}`);
     await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
     console.log(`[Scrape:SQL] OK`);
     return true;
@@ -93,201 +95,6 @@ async function execSQL(kaman: any, sql: string): Promise<boolean> {
   }
 }
 
-// export async function POST(request: NextRequest) {
-//   try {
-//     const token = await getToken();
-//     if (!token) {
-//       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-//     }
-
-//     const { event_id } = await request.json();
-//     if (!event_id) {
-//       return NextResponse.json({ error: "event_id is required" }, { status: 400 });
-//     }
-
-//     const baseUrl = process.env.KAMAN_API_URL || 'https://kaman.ai';
-//     console.log(`[Scrape] === START === event_id=${event_id} | lakehouse=${KDL_LAKEHOUSE} | baseUrl=${baseUrl} | token=${token.substring(0, 8)}...`);
-
-//     // Single kaman instance for ALL operations (avoids creating multiple clients)
-//     const kaman = getKamanClient(token);
-
-//     // Fetch the event
-//     console.log(`[Scrape] Fetching event ${event_id}...`);
-//     const eventResult = await kaman.kdl.query({
-//       lakeName: KDL_LAKEHOUSE,
-//       schemaName: "main",
-//       tableName: "events",
-//       where: `id = ${event_id}`,
-//     });
-
-//     if (!eventResult.data || eventResult.data.length === 0) {
-//       console.log(`[Scrape] Event ${event_id} not found`);
-//       return NextResponse.json({ error: "Event not found" }, { status: 404 });
-//     }
-
-//     const event = eventResult.data[0] as any;
-//     const sponsorUrl = event.sponsors_portal_link;
-//     console.log(`[Scrape] Event: "${event.name}" | portal: ${sponsorUrl}`);
-
-//     if (!sponsorUrl) {
-//       return NextResponse.json({ error: "Event has no sponsors portal link configured" }, { status: 400 });
-//     }
-
-//     // Ensure tables exist
-//     for (const tableName of ["sponsors", "scrape_logs"]) {
-//       const exists = await tableExists(token, "main", tableName);
-//       console.log(`[Scrape] Table ${tableName} exists: ${exists}`);
-//       if (!exists) {
-//         const tableDef = TABLES.find((t) => t.table_name === tableName);
-//         if (tableDef) {
-//           await createTable(token, tableDef);
-//           console.log(`[Scrape] Created table: ${tableName}`);
-//         }
-//       }
-//     }
-
-//     // Fetch existing sponsors for this event
-//     console.log(`[Scrape] Fetching existing sponsors for event ${event_id}...`);
-//     const existingResult = await kaman.kdl.query({
-//       lakeName: KDL_LAKEHOUSE,
-//       schemaName: "main",
-//       tableName: "sponsors",
-//       where: `event_id = ${event_id}`,
-//     });
-//     const existingSponsors: ExistingSponsor[] = (existingResult.data || []) as any[];
-//     console.log(`[Scrape] Found ${existingSponsors.length} existing sponsors`);
-
-//     // Extract sponsors using Kaman agent
-//     console.log(`[Scrape] Starting agent extraction via expert ${SCRAPE_EXPERT_ID}...`);
-//     const extractedSponsors = await extractSponsorsViaAgent(kaman, sponsorUrl);
-//     console.log(`[Scrape] Agent extracted ${extractedSponsors.length} sponsors: ${extractedSponsors.map(s => s.name).join(', ') || 'none'}`);
-
-//     const now = new Date().toISOString();
-
-//     if (extractedSponsors.length === 0) {
-//       console.log(`[Scrape] No sponsors extracted — saving scrape log only`);
-//       await saveScrapeLog(kaman, event_id, now, false, "No sponsors found on the page.", 0);
-//       return NextResponse.json({
-//         sponsors: existingSponsors,
-//         changes: { added: 0, modified: 0, removed: 0 },
-//       });
-//     }
-
-//     // === SAVE SPONSORS: Delete old + Insert fresh (single kaman instance) ===
-//     // This is more reliable than individual upserts which each create new connections
-//     const existingByName = new Map(existingSponsors.map((s) => [s.name.toLowerCase(), s]));
-//     let addedCount = 0;
-//     let modifiedCount = 0;
-//     const addedNames: string[] = [];
-//     const modifiedNames: string[] = [];
-
-//     // Step 1: Delete all existing sponsors for this event
-//     if (existingSponsors.length > 0) {
-//       console.log(`[Scrape] Deleting ${existingSponsors.length} existing sponsors for event ${event_id}...`);
-//       await execSQL(kaman, `DELETE FROM "main"."sponsors" WHERE event_id = ${event_id}`);
-//     }
-
-//     // Step 2: Get next ID base
-//     let nextId = 1;
-//     try {
-//       const lastRow = await kaman.kdl.query({
-//         lakeName: KDL_LAKEHOUSE,
-//         schemaName: "main",
-//         tableName: "sponsors",
-//         orderBy: "id DESC",
-//         limit: 1,
-//       });
-//       if (lastRow.data && lastRow.data.length > 0) {
-//         const lastId = Number((lastRow.data[0] as any)?.id || 0);
-//         nextId = lastId + 1;
-//       }
-//     } catch {
-//       console.log(`[Scrape] Could not get last sponsor ID, starting at 1`);
-//     }
-//     console.log(`[Scrape] Starting sponsor ID: ${nextId}`);
-
-//     // Step 3: Insert all extracted sponsors one by one (reusing single kaman instance)
-//     let insertSuccessCount = 0;
-//     for (let i = 0; i < extractedSponsors.length; i++) {
-//       const sp = extractedSponsors[i];
-//       const existing = existingByName.get(sp.name.toLowerCase());
-//       const isNew = !existing;
-//       const hasChanges = existing ? (
-//         (sp.tier || null) !== (existing.tier || null) ||
-//         (sp.logo_url || null) !== (existing.logo_url || null) ||
-//         (sp.website_url || null) !== (existing.website_url || null)
-//       ) : true;
-
-//       const sponsorId = nextId++;
-//       const cols = `"id", "event_id", "name", "logo_url", "tier", "website_url", "changed", "created_at", "updated_at"`;
-//       const vals = [
-//         sponsorId,
-//         event_id,
-//         sqlVal(sp.name),
-//         sqlVal(sp.logo_url || null),
-//         sqlVal(sp.tier || null),
-//         sqlVal(sp.website_url || null),
-//         hasChanges,
-//         sqlVal(existing?.created_at || now),
-//         sqlVal(now),
-//       ].join(', ');
-
-//       console.log(`[Scrape] [${i + 1}/${extractedSponsors.length}] ${isNew ? 'NEW' : 'EXISTING'} "${sp.name}" (changed=${hasChanges})`);
-//       const ok = await execSQL(kaman, `INSERT INTO "main"."sponsors" (${cols}) VALUES (${vals})`);
-
-//       if (ok) {
-//         insertSuccessCount++;
-//         if (isNew) { addedCount++; addedNames.push(sp.name); }
-//         else if (hasChanges) { modifiedCount++; modifiedNames.push(sp.name); }
-//       }
-//     }
-
-//     // Count removed (were in DB, not in extracted)
-//     const extractedByName = new Map(extractedSponsors.map((s) => [s.name.toLowerCase(), s]));
-//     const removedNames = existingSponsors
-//       .filter((s) => !extractedByName.has(s.name.toLowerCase()))
-//       .map((s) => s.name);
-
-//     console.log(`[Scrape] Inserted ${insertSuccessCount}/${extractedSponsors.length} | added=${addedCount} modified=${modifiedCount} removed=${removedNames.length}`);
-
-//     // Build summary
-//     const summaryParts: string[] = [];
-//     if (addedCount > 0) summaryParts.push(`${addedCount} added: ${addedNames.join(", ")}`);
-//     if (modifiedCount > 0) summaryParts.push(`${modifiedCount} updated: ${modifiedNames.join(", ")}`);
-//     if (removedNames.length > 0) summaryParts.push(`${removedNames.length} removed: ${removedNames.join(", ")}`);
-//     const changesDetected = summaryParts.length > 0;
-//     const summary = changesDetected ? summaryParts.join(". ") : "No changes detected.";
-//     console.log(`[Scrape] Summary: ${summary}`);
-
-//     // Save scrape log
-//     await saveScrapeLog(kaman, event_id, now, changesDetected, summary, extractedSponsors.length);
-
-//     // Fetch final sponsor list
-//     console.log(`[Scrape] Fetching final sponsor list...`);
-//     const updatedResult = await kaman.kdl.query({
-//       lakeName: KDL_LAKEHOUSE,
-//       schemaName: "main",
-//       tableName: "sponsors",
-//       where: `event_id = ${event_id}`,
-//       orderBy: "name ASC",
-//     });
-//     console.log(`[Scrape] === DONE === ${(updatedResult.data || []).length} sponsors saved for event ${event_id}`);
-
-//     return NextResponse.json({
-//       sponsors: updatedResult.data || [],
-//       changes: { added: addedCount, modified: modifiedCount, removed: removedNames.length },
-//       summary,
-//     });
-//   } catch (error: any) {
-//     console.error("[Scrape] === ERROR ===", {
-//       message: error?.message,
-//       status: error?.status,
-//       statusText: error?.statusText,
-//       stack: error?.stack?.substring(0, 500),
-//     });
-//     return NextResponse.json({ error: "Failed to scrape sponsors" }, { status: 500 });
-//   }
-// }
 
 
 export async function POST(request: NextRequest) {
@@ -425,12 +232,8 @@ export async function POST(request: NextRequest) {
     // =====================================================
     // SCRAPE SPONSORS USING AI AGENT
     // =====================================================
-    const extractedSponsors =
-      await extractSponsorsViaAgent(
-        kaman,
-        sponsorUrl
-      );
-
+    const extractedSponsors = await extractSponsorsViaAgent(kaman,sponsorUrl);  
+//  const extractedSponsors = sponsorsData.sponsors;
     console.log(
       `[Scrape] Extracted sponsors=${extractedSponsors.length}`
     );
@@ -583,7 +386,7 @@ export async function POST(request: NextRequest) {
           sqlVal(sp.logo_url || null),
           sqlVal(sp.tier || null),
           sqlVal(sp.website_url || null),
-          true,
+          false,
           sqlVal(now),
           sqlVal(now),
         ].join(", ");
@@ -593,6 +396,9 @@ export async function POST(request: NextRequest) {
           (${cols})
           VALUES (${vals})
         `;
+console.log("================insertQuery=======================")
+console.log(insertQuery)
+console.log("================insertQuery=======================")
 
         const ok = await execSQL(
           kaman,
@@ -844,6 +650,7 @@ async function saveScrapeLog(
   }
 }
 
+
 /**
  * Extract sponsors using Kaman agent 347_0 with uiTools.
  * Sends the URL to the agent and uses a uiTool to receive structured sponsor data.
@@ -862,12 +669,15 @@ async function extractSponsorsViaAgent(
 
   const prompt = EXTRACTION_PROMPT.replace("{URL}", url);
 
-  console.log("[PROMPT GENERATED]");
+  console.log("==================[PROMPT GENERATED]===========================");
   console.log(prompt);
+  console.log("==================[PROMPT GENERATED]===========================");
 
   const sessionId = `scrape-${Date.now()}`;
 
+  console.log("==================[SESSION ID]===========================");
   console.log("[SESSION ID]", sessionId);
+  console.log("==================[SESSION ID]===========================");
 
   let extractedSponsors: ExtractedSponsor[] = [];
   console.log("[STATE] extractedSponsors initialized");
@@ -901,16 +711,17 @@ async function extractSponsorsViaAgent(
       uiTools: [SPONSOR_EXTRACTION_TOOL],
     };
 
-    console.log("[STREAM PAYLOAD]");
+    console.log("=================[STREAM PAYLOAD]================");
     console.log(JSON.stringify(streamPayload, null, 2));
+    console.log("=================[STREAM PAYLOAD]================");
 
     console.log("[STREAM] Starting stream...");
 
     for await (const msg of kaman.chat.sendMessage(streamPayload)) {
 
-      console.log("\n----------------------------------------");
-      console.log("[NEW MESSAGE RECEIVED]");
-      console.log("----------------------------------------");
+      console.log("-----------------message-----------------------");
+      console.log("[NEW MESSAGE RECEIVED]", msg);
+      console.log("---------------message-------------------------");
 
       msgCount++;
 
@@ -926,8 +737,10 @@ async function extractSponsorsViaAgent(
        */
 
       if (msg.thought) {
-        console.log("[THOUGHT DETECTED]");
+        console.log("=================[Message THOUGHT DETECTED]=================");
         console.log(msg.thought);
+        console.log("=================[Message THOUGHT DETECTED]=================");
+
       } else {
         console.log("[THOUGHT] No thought present");
       }
@@ -939,7 +752,7 @@ async function extractSponsorsViaAgent(
        */
 
       if (msg.error) {
-        console.error("[MESSAGE ERROR]");
+        console.error("==============[MESSAGE ERROR]==============");
         console.error(msg.error);
       } else {
         console.log("[MESSAGE ERROR] None");
@@ -952,8 +765,10 @@ async function extractSponsorsViaAgent(
        */
 
       if (msg.interrupt) {
-        console.log("[INTERRUPT DETECTED]");
+        console.log("==============[INTERRUPT DETECTED]==============");
         console.log(JSON.stringify(msg.interrupt, null, 2));
+        console.log("==============[INTERRUPT DETECTED]==============");
+
       } else {
         console.log("[INTERRUPT] None");
       }
@@ -966,7 +781,7 @@ async function extractSponsorsViaAgent(
 
       if (msg.tool) {
 
-        console.log("[TOOL DETECTED]");
+        console.log("===============[TOOL DETECTED]===================");
         console.log("[TOOL NAME]", msg.tool.toolName);
         console.log("[TOOL ID]", msg.tool.id);
 
@@ -1086,10 +901,14 @@ async function extractSponsorsViaAgent(
           console.log("[UNKNOWN TOOL]");
           console.log(msg.tool.toolName);
         }
+        console.log("===============[TOOL DETECTED]===================");
 
       } else {
+        console.log("===============[TOOL Not DETECTED]===================");
 
         console.log("[TOOL] No tool in this message");
+        console.log("===============[TOOL Not DETECTED]===================");
+
       }
 
       /**
@@ -1100,7 +919,7 @@ async function extractSponsorsViaAgent(
 
       if (msg.content) {
 
-        console.log("[CONTENT DETECTED]");
+        console.log("===============[CONTENT DETECTED]===================");
 
         console.log("[CONTENT LENGTH]", msg.content.length);
 
@@ -1110,6 +929,7 @@ async function extractSponsorsViaAgent(
         fullResponse += msg.content;
 
         console.log("[UPDATED fullResponse LENGTH]", fullResponse.length);
+        console.log("===============[CONTENT DETECTED]===================");
 
       } else {
 
@@ -1140,13 +960,19 @@ async function extractSponsorsViaAgent(
 
   /**
    * ============================================================
-   * RETURN TOOL RESULT
+   * RETURN TOOL RESULT (only when the tool actually produced sponsors)
+   *
+   * If the tool was called but produced 0 sponsors — because args.sponsors
+   * was missing / not an array / empty — we treat that as a tool failure
+   * and fall through to the text-parsing fallback below instead of
+   * returning [] early. The agent's free-text response often still
+   * contains a usable sponsor list in JSON or markdown form.
    * ============================================================
    */
 
   if (gotToolResult && extractedSponsors.length > 0) {
 
-    console.log("[RETURN] Returning extracted sponsors");
+    console.log("[RETURN] Returning extracted sponsors from tool");
 
     console.log("[RETURN DATA]");
     console.log(extractedSponsors);
@@ -1154,96 +980,12 @@ async function extractSponsorsViaAgent(
     return extractedSponsors;
   }
 
-  /**
-   * ============================================================
-   * TOOL CALLED BUT EMPTY
-   * ============================================================
-   */
-
   if (gotToolResult) {
-
-    console.log("[RETURN] Tool called but returned empty sponsors");
-
-    return [];
+    console.log(
+      "[FALLBACK] Tool was called but produced no sponsors — attempting text parsing"
+    );
   }
 
-  /**
-   * ============================================================
-   * FALLBACK TEXT PARSING
-   * ============================================================
-   */
-
-  if (fullResponse) {
-
-    console.log("[FALLBACK] Attempting text parsing");
-
-    console.log("[FULL RESPONSE]");
-    console.log(fullResponse);
-
-    try {
-
-      console.log("[REGEX] Searching for JSON array...");
-
-      const jsonMatch = fullResponse.match(/\[[\s\S]*\]/);
-
-      console.log("[JSON MATCH]");
-      console.log(jsonMatch);
-
-      if (jsonMatch) {
-
-        console.log("[JSON FOUND] Parsing...");
-
-        const parsed = JSON.parse(jsonMatch[0]);
-
-        console.log("[PARSED JSON]");
-        console.log(parsed);
-
-        console.log("[IS ARRAY]", Array.isArray(parsed));
-
-        if (Array.isArray(parsed)) {
-
-          const result = parsed
-            .filter((item: any, index: number) => {
-
-              console.log(`[FALLBACK FILTER] index=${index}`);
-              console.log(item);
-
-              return item.name && typeof item.name === "string";
-            })
-            .map((item: any, index: number) => {
-
-              console.log(`[FALLBACK MAP] index=${index}`);
-              console.log(item);
-
-              return {
-                name: item.name.trim(),
-                tier: item.tier || null,
-                logo_url: item.logo_url || null,
-                website_url: item.website_url || null,
-              };
-            });
-
-          console.log("[FALLBACK RESULT]");
-          console.log(result);
-
-          console.log(
-            `[FALLBACK SUCCESS] Parsed ${result.length} sponsors`
-          );
-
-          return result;
-        }
-      }
-
-      console.log("[FALLBACK] No JSON array found");
-
-    } catch (parseError: any) {
-
-      console.error("[FALLBACK PARSE ERROR]");
-      console.error(parseError);
-
-      console.error("[PARSE ERROR MESSAGE]", parseError?.message);
-    }
-  }
 
   console.log("[FINAL RETURN] No sponsors extracted");
 
@@ -1254,43 +996,3 @@ async function extractSponsorsViaAgent(
   return [];
 }
 
-function detectChanges(
-  existing: ExistingSponsor[],
-  extracted: ExtractedSponsor[]
-): {
-  added: ExtractedSponsor[];
-  removed: ExistingSponsor[];
-  modified: { name: string; old: ExistingSponsor; new: ExtractedSponsor }[];
-} {
-  const existingByName = new Map(existing.map((s) => [s.name.toLowerCase(), s]));
-  const extractedByName = new Map(extracted.map((s) => [s.name.toLowerCase(), s]));
-
-  const added: ExtractedSponsor[] = [];
-  const removed: ExistingSponsor[] = [];
-  const modified: { name: string; old: ExistingSponsor; new: ExtractedSponsor }[] = [];
-
-  // Find new and modified sponsors
-  for (const [key, sp] of extractedByName) {
-    const old = existingByName.get(key);
-    if (!old) {
-      added.push(sp);
-    } else {
-      const tierChanged = (sp.tier || null) !== (old.tier || null);
-      const logoChanged = (sp.logo_url || null) !== (old.logo_url || null);
-      const websiteChanged = (sp.website_url || null) !== (old.website_url || null);
-
-      if (tierChanged || logoChanged || websiteChanged) {
-        modified.push({ name: sp.name, old, new: sp });
-      }
-    }
-  }
-
-  // Find removed sponsors
-  for (const [key, sp] of existingByName) {
-    if (!extractedByName.has(key)) {
-      removed.push(sp);
-    }
-  }
-
-  return { added, removed, modified };
-}
