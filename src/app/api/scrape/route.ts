@@ -8,7 +8,6 @@ import {
   tableExists,
   TABLES,
 } from "@/lib/kdl";
-import sponsorsData from "@/lib/sponsors_Json.json";
 
 const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 const SCRAPE_EXPERT_ID = process.env.SCRAPE_EXPERT_ID || "941_0";
