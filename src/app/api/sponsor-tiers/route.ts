@@ -4,7 +4,8 @@ import { getToken } from "@/lib/auth";
 
 const SCHEMA = "main";
 
-// GET /api/sponsor-tiers — return distinct non-null tier values from the sponsors table
+// GET /api/sponsor-tiers — return distinct non-null sponsor tier values that
+// are NOT already defined as a canonical tier_name in the tiers table.
 export async function GET() {
   try {
     const token = await getToken();
@@ -13,10 +14,15 @@ export async function GET() {
     }
 
     const sql = `
-      SELECT DISTINCT tier
-      FROM "${SCHEMA}"."sponsors"
-      WHERE tier IS NOT NULL AND tier <> ''
-      ORDER BY tier ASC
+      SELECT DISTINCT s.tier
+      FROM "${SCHEMA}"."sponsors" s
+      WHERE s.tier IS NOT NULL AND s.tier <> ''
+        AND NOT EXISTS (
+          SELECT 1
+          FROM "${SCHEMA}"."tiers" t
+          WHERE LOWER(t.tier_name) = LOWER(s.tier)
+        )
+      ORDER BY s.tier ASC
     `;
 
     const result = await executeSQL<{ tier: string }>(token, sql);

@@ -69,33 +69,15 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [allLogs, setAllLogs] = useState<any[] | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [user, setUser] = useState<UserData | null>(null);
+  const [user] = useState<UserData | null>(() => getUserFromCookie());
   const [subscribers, setSubscribers] = useState<any[]>([]);
   const [totalEventCount, setTotalEventCount] = useState(0);
   const router = useRouter();
   const [tierKeys, setTierKeys] = useState<string[]>([]);
   useEffect(() => {
-    // Get user from cookie on mount
-    const userData = getUserFromCookie();
-    setUser(userData);
-    fetchStats();
-    fetchSubscribers();
-    fetchEventCount();
-  }, []);
 
-  const fetchEventCount = async () => {
-    try {
-      const res = await fetchWithAuth("/api/events?page=1&limit=1");
-      if (!res.ok) throw new Error("Failed to fetch event count");
-      const data = await res.json();
-      setTotalEventCount(data.pagination?.total || 0);
-    } catch (error) {
-      console.error("Failed to load event count:", error);
-      setTotalEventCount(0);
-    }
-  };
-
-  const fetchSubscribers = async () => {
+    console.log(user,"=================user from cookie=================")
+    const fetchSubscribers = async () => {
     try {
       const res = await fetch("/api/auth/users");
       if (!res.ok) throw new Error("Failed to fetch subscribers");
@@ -118,13 +100,21 @@ export default function DashboardPage() {
       console.log("Dashboard Stats:", data);
       console.log("Tier Distribution:", data.tierDistribution);
       setStats(data);
-      setTierKeys( Object.keys(data.tierDistribution || {}) );
+      setTierKeys(Object.keys(data.tierDistribution || {}));
     } catch (error) {
       console.error("Error fetching dashboard stats:", error);
     } finally {
       setLoading(false);
     }
   };
+    fetchStats();
+    fetchSubscribers();
+
+  }, []);
+
+ 
+
+  
 
   const loadAllLogs = async () => {
     setLoadingMore(true);
@@ -169,7 +159,7 @@ export default function DashboardPage() {
   const statCards = [
     {
       label: "Total Events",
-      value: totalEventCount,
+      value: stats.totalEvents,
       sub: `${stats.activeEvents} active - ${stats.upcomingEvents} upcoming`,
       icon: Calendar,
       color: "text-primary",
@@ -202,7 +192,51 @@ export default function DashboardPage() {
   ];
 
   const isAdmin = isAdminUser(user);
+ function getDynamicColor(name: string) {
+  const key = name.trim().toLowerCase();
 
+  const namedColors: Record<string, string> = {
+    gold: "#D4AF37",
+    silver: "#837f7f",
+    bronze: "#CD7F32",
+    platinum: "#E5E4E2",
+    diamond: "#0ca9cc",
+    dimond: "#1faccc",
+    titanium: "#878681",
+    copper: "#B87333",
+    ruby: "#E0115F",
+    emerald: "#50C878",
+    sapphire: "#0F52BA",
+    pearl: "#EAE0C8",
+    crystal: "#A7D8DE",
+    obsidian: "#0B1215",
+    onyx: "#353935",
+    jade: "#00A86B",
+    amber: "#FFBF00",
+    bronze_sponsor: "#CD7F32",
+    others: "#6366f1",
+    other: "#6366f1",
+  };
+
+  if (namedColors[key]) return namedColors[key];
+
+  // CSS named color fallback (e.g. "tomato", "navy")
+  if (typeof document !== "undefined") {
+    const probe = document.createElement("div");
+    probe.style.color = "";
+    probe.style.color = key;
+    if (probe.style.color !== "") return key;
+  }
+
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) {
+    hash = name.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  const hue = Math.abs(hash % 360);
+  const saturation = 65 + (hash % 20);
+  const lightness = 45 + (hash % 10);
+  return `hsl(${hue}, ${saturation}%, ${lightness}%)`;
+}
   return (
     <div className="h-full flex flex-col overflow-hidden">
       <div className="p-6 pb-6 space-y-6 flex-shrink-0">
@@ -260,136 +294,143 @@ export default function DashboardPage() {
         style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
       >
         <div className="grid gap-4 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Event Status Breakdown</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full bg-green-500" />
-                  <span className="text-sm text-muted-foreground">Active</span>
-                </div>
-                <span className="text-sm font-medium">
-                  {stats.activeEvents}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full bg-blue-500" />
-                  <span className="text-sm text-muted-foreground">
-                    Upcoming
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">
+                Event Status Breakdown
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="w-3 h-3 rounded-full bg-green-500" />
+                    <span className="text-sm text-muted-foreground">
+                      Active
+                    </span>
+                  </div>
+                  <span className="text-sm font-medium">
+                    {stats.activeEvents}
                   </span>
                 </div>
-                <span className="text-sm font-medium">
-                  {stats.upcomingEvents}
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full bg-gray-400" />
-                  <span className="text-sm text-muted-foreground">
-                    Completed
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="w-3 h-3 rounded-full bg-blue-500" />
+                    <span className="text-sm text-muted-foreground">
+                      Upcoming
+                    </span>
+                  </div>
+                  <span className="text-sm font-medium">
+                    {stats.upcomingEvents}
                   </span>
                 </div>
-                <span className="text-sm font-medium">
-                  {stats.completedEvents}
-                </span>
-              </div>
-            </div>
-            <div className="w-full h-2 bg-gray-200 rounded-full flex overflow-hidden dark:bg-gray-700">
-              {stats.activeEvents > 0 && (
-                <div
-                  className="h-full bg-green-500"
-                  style={{
-                    width: `${(stats.activeEvents / (stats.activeEvents + stats.upcomingEvents + stats.completedEvents)) * 100}%`,
-                  }}
-                />
-              )}
-              {stats.upcomingEvents > 0 && (
-                <div
-                  className="h-full bg-blue-500"
-                  style={{
-                    width: `${(stats.upcomingEvents / (stats.activeEvents + stats.upcomingEvents + stats.completedEvents)) * 100}%`,
-                  }}
-                />
-              )}
-              {stats.completedEvents > 0 && (
-                <div
-                  className="h-full bg-gray-400"
-                  style={{
-                    width: `${(stats.completedEvents / (stats.activeEvents + stats.upcomingEvents + stats.completedEvents)) * 100}%`,
-                  }}
-                />
-              )}
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">
-              Sponsor Tier Distribution
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            {(() => {
-              const allowedTiers = tierKeys;
-              const tierColors: Record<string, string> = {
-                Gold: "#fbbf24",
-                Silver: "#9ca3af",
-                Bronze: "#b45309",
-                Others: "#6366f1",
-              };
-              const filteredTiers = allowedTiers
-                .filter((tier) => stats.tierDistribution[tier] !== undefined)
-                .map((tier) => ({
-                  name: tier,
-                  value: stats.tierDistribution[tier],
-                }));
-
-              return filteredTiers.length > 0 ? (
-                <ResponsiveContainer width="100%" height={250}>
-                  <PieChart>
-                    <Pie
-                      data={filteredTiers}
-                      cx="50%"
-                      cy="50%"
-                      labelLine={false}
-                      label={({ name, value }) => `${name}: ${value}`}
-                      outerRadius={80}
-                      fill="#8884d8"
-                      dataKey="value"
-                    >
-                      {filteredTiers.map((entry) => (
-                        <Cell
-                          key={`cell-${entry.name}`}
-                          fill={tierColors[entry.name]}
-                        />
-                      ))}
-                    </Pie>
-                    <Tooltip />
-                    <Legend />
-                  </PieChart>
-                </ResponsiveContainer>
-              ) : (
-                <div className="flex items-center justify-center h-[300px]">
-                  <p className="text-sm text-muted-foreground">
-                    No sponsor tier data available
-                  </p>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <div className="w-3 h-3 rounded-full bg-gray-400" />
+                    <span className="text-sm text-muted-foreground">
+                      Completed
+                    </span>
+                  </div>
+                  <span className="text-sm font-medium">
+                    {stats.completedEvents}
+                  </span>
                 </div>
-              );
-            })()}
-          </CardContent>
-        </Card>
-      </div>
+              </div>
+              <div className="w-full h-2 bg-gray-200 rounded-full flex overflow-hidden dark:bg-gray-700">
+                {stats.activeEvents > 0 && (
+                  <div
+                    className="h-full bg-green-500"
+                    style={{
+                      width: `${(stats.activeEvents / (stats.activeEvents + stats.upcomingEvents + stats.completedEvents)) * 100}%`,
+                    }}
+                  />
+                )}
+                {stats.upcomingEvents > 0 && (
+                  <div
+                    className="h-full bg-blue-500"
+                    style={{
+                      width: `${(stats.upcomingEvents / (stats.activeEvents + stats.upcomingEvents + stats.completedEvents)) * 100}%`,
+                    }}
+                  />
+                )}
+                {stats.completedEvents > 0 && (
+                  <div
+                    className="h-full bg-gray-400"
+                    style={{
+                      width: `${(stats.completedEvents / (stats.activeEvents + stats.upcomingEvents + stats.completedEvents)) * 100}%`,
+                    }}
+                  />
+                )}
+              </div>
+            </CardContent>
+          </Card>
 
-      <div className="grid gap-4" style={{ gridTemplateColumns: "1fr 0.43fr" }}>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle>Recent Activity</CardTitle>
-            {/* {allLogs && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">
+                Sponsor Tier Distribution
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              {(() => {
+                const allowedTiers = tierKeys;
+                const tierColors: Record<string, string> = {
+                  Gold: "#fbbf24",
+                  Silver: "#9ca3af",
+                  Bronze: "#b45309",
+                  Others: "#6366f1",
+                };
+                const filteredTiers = allowedTiers
+                  .filter((tier) => stats.tierDistribution[tier] !== undefined)
+                  .map((tier) => ({
+                    name: tier,
+                    value: stats.tierDistribution[tier],
+                  }));
+
+                return filteredTiers.length > 0 ? (
+                  <ResponsiveContainer width="100%" height={250}>
+                    <PieChart>
+                      <Pie
+                        data={filteredTiers}
+                        cx="50%"
+                        cy="50%"
+                        labelLine={false}
+                        // label={({ name, value }) => `${name}: ${value}`}
+                        outerRadius={80}
+                        fill="#8884d8"
+                        dataKey="value"
+                      >
+                        {filteredTiers.map((entry) => (
+                          <Cell
+                            key={`cell-${entry.name}`}
+                            fill={getDynamicColor(entry.name)}
+                          />
+                        ))}
+                      </Pie>
+                      <Tooltip />
+                      <Legend />
+                    </PieChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="flex items-center justify-center h-[300px]">
+                    <p className="text-sm text-muted-foreground">
+                      No sponsor tier data available
+                    </p>
+                  </div>
+                );
+              })()}
+            </CardContent>
+          </Card>
+        </div>
+
+        <div
+          className="grid gap-4"
+          style={{ gridTemplateColumns: "1fr 0.43fr" }}
+        >
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between">
+              <CardTitle>Recent Activity</CardTitle>
+              {/* {allLogs && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -399,59 +440,62 @@ export default function DashboardPage() {
                 Show less
               </Button>
             )} */}
-          </CardHeader>
-          <CardContent>
-            {(() => {
-              const logs = allLogs || stats.recentLogs;
-              if (logs.length === 0) {
+            </CardHeader>
+            <CardContent>
+              {(() => {
+                const logs = allLogs || stats.recentLogs;
+                if (logs.length === 0) {
+                  return (
+                    <p className="text-sm text-muted-foreground py-4">
+                      No scraping activity yet. Go to Events and scrape sponsors
+                      to see activity here.
+                    </p>
+                  );
+                }
                 return (
-                  <p className="text-sm text-muted-foreground py-4">
-                    No scraping activity yet. Go to Events and scrape sponsors
-                    to see activity here.
-                  </p>
-                );
-              }
-              return (
-                <div className="space-y-4">
-                  {logs.map((log: any, idx: number) => {
-                    const event = stats.events.find(
-                      (e: any) => String(e.id) === String(log.event_id),
-                    );
-                    return (
-                      <div
-                        key={`${log.id}-${log.scraped_at ?? idx}`}
-                        className="flex items-start gap-3 pb-3 border-b last:border-0 last:pb-0"
-                      >
+                  <div className="space-y-4">
+                    {logs.map((log: any, idx: number) => {
+                      const event = stats.events.find(
+                        (e: any) => String(e.id) === String(log.event_id),
+                      );
+                      return (
                         <div
-                          className={cn(
-                            "mt-1 h-2 w-2 rounded-full flex-shrink-0",
-                            log.changes_detected
-                              ? "bg-destructive"
-                              : "bg-muted-foreground/30",
-                          )}
-                        />
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-1">
-                            <span className="text-sm font-medium text-foreground">
-                              {event?.name || `Event #${log.event_id}`}
-                            </span>
-                            {log.changes_detected && (
-                              <Badge variant="destructive" className="text-xs">
-                                Changed
-                              </Badge>
+                          key={`${log.id}-${log.scraped_at ?? idx}`}
+                          className="flex items-start gap-3 pb-3 border-b last:border-0 last:pb-0"
+                        >
+                          <div
+                            className={cn(
+                              "mt-1 h-2 w-2 rounded-full flex-shrink-0",
+                              log.changes_detected
+                                ? "bg-destructive"
+                                : "bg-muted-foreground/30",
                             )}
+                          />
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2 mb-1">
+                              <span className="text-sm font-medium text-foreground">
+                                {event?.name || `Event #${log.event_id}`}
+                              </span>
+                              {log.changes_detected && (
+                                <Badge
+                                  variant="destructive"
+                                  className="text-xs"
+                                >
+                                  Changed
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="text-sm text-muted-foreground">
+                              {log.summary}
+                            </p>
+                            <p className="text-xs text-muted-foreground mt-1">
+                              {new Date(log.scraped_at).toLocaleString()}
+                            </p>
                           </div>
-                          <p className="text-sm text-muted-foreground">
-                            {log.summary}
-                          </p>
-                          <p className="text-xs text-muted-foreground mt-1">
-                            {new Date(log.scraped_at).toLocaleString()}
-                          </p>
                         </div>
-                      </div>
-                    );
-                  })}
-                  {/* {!allLogs && (
+                      );
+                    })}
+                    {/* {!allLogs && (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -469,57 +513,61 @@ export default function DashboardPage() {
                       )}
                     </Button>
                   )} */}
-                </div>
-              );
-            })()}
-          </CardContent>
-        </Card>
+                  </div>
+                );
+              })()}
+            </CardContent>
+          </Card>
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <div className="h-2 w-2 rounded-full bg-blue-500" />
-              System Status
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-3">
-              <div>
-                <p className="text-xs text-muted-foreground">
-                  Last Data Refresh
-                </p>
-                <p className="text-sm font-medium">{lastScrape}</p>
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <div className="h-2 w-2 rounded-full bg-blue-500" />
+                System Status
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="space-y-3">
+                <div>
+                  <p className="text-xs text-muted-foreground">
+                    Last Data Refresh
+                  </p>
+                  <p className="text-sm font-medium">{lastScrape}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">
+                    Refresh Interval
+                  </p>
+                  <p className="text-sm font-medium">Every 6 hours</p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">
+                    Pending Changes
+                  </p>
+                  <p className="text-sm font-medium">
+                    {stats.changedSponsors} sponsors flagged
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">
+                    Total Sponsors
+                  </p>
+                  <p className="text-sm font-medium">
+                    {stats.totalSponsors} sponsors tracked
+                  </p>
+                </div>
               </div>
-              <div>
-                <p className="text-xs text-muted-foreground">
-                  Refresh Interval
-                </p>
-                <p className="text-sm font-medium">Every 6 hours</p>
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">Pending Changes</p>
-                <p className="text-sm font-medium">
-                  {stats.changedSponsors} sponsors flagged
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">Total Sponsors</p>
-                <p className="text-sm font-medium">
-                  {stats.totalSponsors} sponsors tracked
-                </p>
-              </div>
-            </div>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="w-full text-xs text-primary hover:text-primary"
-              onClick={() => router.push("/dashboard/refresh-logs")}
-            >
-              View All Logs →
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-full text-xs text-primary hover:text-primary"
+                onClick={() => router.push("/dashboard/refresh-logs")}
+              >
+                View All Logs →
+              </Button>
+            </CardContent>
+          </Card>
+        </div>
       </div>
     </div>
   );

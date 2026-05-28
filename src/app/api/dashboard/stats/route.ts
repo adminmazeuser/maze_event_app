@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getKamanClient } from "@/lib/kaman";
-import { getCachedKamanUser, getToken } from "@/lib/auth";
+import { getToken } from "@/lib/auth";
 import { decodeJWT } from "@/util";
 import { executeSQL } from "@/lib/kdl";
 
@@ -8,115 +8,137 @@ const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 
 export async function GET() {
   try {
-    const token:any = await getToken();
-     const kamanUser = await getCachedKamanUser(token); 
-    console.log(token,"==================>Token");
-    console.log("==============>kamanUser================")
-    console.log(kamanUser)
-    console.log("==============>kamanUser================")
-
+    const token: any = await getToken();
     if (!token) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
     const kaman = getKamanClient(token);
 
-    // Fetch events stats
-    const eventsResult = await kaman.kdl.query({
-      lakeName: KDL_LAKEHOUSE,
-      schemaName: "main",
-      tableName: "events",
-    });
-    const events = (eventsResult.data || []) as any[];
-    const totalEvents = events.length;
-    const activeEvents = events.filter((e: any) => e.status === "Active").length;
-    const upcomingEvents = events.filter((e: any) => e.status === "Upcoming").length;
-    const completedEvents = events.filter((e: any) => e.status === "Completed").length;
-
-    // Fetch sponsors stats
-    let totalSponsors = 0;
-    let changedSponsors = 0;
-    let tierDistribution: Record<string, number> = {};
+    // Decode user id once for the tracked-events lookup
+    let userId: number | string | undefined;
     try {
-      const sponsorCountResult = await kaman.kdl.query({
-        lakeName: KDL_LAKEHOUSE,
-        schemaName: "main",
-        tableName: "sponsors",
-        columns: ["COUNT(*) AS total"],
-      });
-      totalSponsors = Number((sponsorCountResult.data?.[0] as any)?.total || 0);
-
-      const changedResult = await kaman.kdl.query({
-        lakeName: KDL_LAKEHOUSE,
-        schemaName: "main",
-        tableName: "sponsors",
-        columns: ["COUNT(*) AS total"],
-        where: "changed = true",
-      });
-      changedSponsors = Number((changedResult.data?.[0] as any)?.total || 0);
-
-      // Count, per canonical tier, how many found_name variants are mapped to it.
-      // tiers (canonical)  ←  mapping_tier_name.tier_id  (no sponsors join)
-      tierDistribution = {};
-      try {
-        const tierGroupSql = `
-          SELECT t.tier_name AS tier_name, COUNT(m.id) AS count
-          FROM "main"."tiers" t
-          LEFT JOIN "main"."mapping_tier_name" m ON m.tier_id = t.id
-          GROUP BY t.tier_name
-        `;
-        const tierGroupResult = await executeSQL<{ tier_name: string; count: number | string }>(
-          token,
-          tierGroupSql,
-        );
-        for (const row of tierGroupResult.data || []) {
-          if (!row?.tier_name) continue;
-          tierDistribution[row.tier_name] = Number(row.count) || 0;
-        }
-
-        // Count distinct sponsor.tier values that have no mapping in mapping_tier_name
-        const othersSql = `
-          SELECT COUNT(DISTINCT s.tier) AS count
-          FROM "main"."sponsors" s
-          LEFT JOIN "main"."mapping_tier_name" m ON s.tier = m.found_name
-          WHERE s.tier IS NOT NULL AND s.tier <> '' AND m.id IS NULL
-        `;
-        const othersResult = await executeSQL<{ count: number | string }>(token, othersSql);
-        const othersCount = Number(othersResult.data?.[0]?.count) || 0;
-        tierDistribution["Others"] = othersCount;
-      } catch (err) {
-        console.warn("Failed to compute mapped tier distribution", err);
-      }
-
-      console.log("Tier Distribution (mapped):", tierDistribution);
+      userId = (decodeJWT(token) as any)?.id;
     } catch {
-      // sponsors table may not exist yet
+      // ignore decode errors
     }
 
-    // Fetch recent scrape logs
-    let recentLogs: any[] = [];
-    try {
-      const logsResult = await kaman.kdl.query({
-        lakeName: KDL_LAKEHOUSE,
-        schemaName: "main",
-        tableName: "scrape_logs",
-        orderBy: "scraped_at DESC",
-        limit: 5,
-      });
-      recentLogs = (logsResult.data || []) as any[];
-    } catch {
-      // scrape_logs table may not exist yet
-    }
+    // -------------------------------------------------------------------
+    // Run all independent reads in parallel. Each task owns its own error
+    // handling and returns safe defaults so a single missing table can't
+    // fail the whole dashboard.
+    // -------------------------------------------------------------------
+    const [events, sponsorCounts, tierDistribution, recentLogs, trackedEventIds] =
+      await Promise.all([
+        // Events (no try/catch: a failure here should 500 the request)
+        (async () => {
+          const eventsResult = await kaman.kdl.query({
+            lakeName: KDL_LAKEHOUSE,
+            schemaName: "main",
+            tableName: "events",
+          });
+          return (eventsResult.data || []) as any[];
+        })(),
 
-    // If token exists, decode user id and fetch subscriber tracked events count
-    let trackedEventsCount = 0;
-    let trackedEventIds: number[] = [];
-    try {
-      const token = await getToken();
-      if (token) {
-        const decoded: any = decodeJWT(token);
-        const userId = decoded?.id;
-        if (userId) {
+        // Sponsor counts — total + changed in a single query
+        (async () => {
+          try {
+            const sql = `
+              SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN changed = true THEN 1 ELSE 0 END) AS changed
+              FROM "main"."sponsors"
+            `;
+            const res = await executeSQL<{
+              total: number | string;
+              changed: number | string;
+            }>(token, sql);
+            const row = res.data?.[0];
+            return {
+              totalSponsors: Number(row?.total) || 0,
+              changedSponsors: Number(row?.changed) || 0,
+            };
+          } catch {
+            // sponsors table may not exist yet
+            return { totalSponsors: 0, changedSponsors: 0 };
+          }
+        })(),
+
+        // Tier distribution — two independent JOIN queries in parallel
+        (async () => {
+  const dist: Record<string, number> = {};
+
+  try {
+    const tierDistributionSql = `
+      WITH sponsor_tiers AS (
+        SELECT DISTINCT
+          s.id AS sponsor_id,
+
+          COALESCE(
+            direct_tier.tier_name,
+            mapped_tier.tier_name
+          ) AS tier_name
+
+        FROM "main"."sponsors" s
+
+        -- Direct tier match
+        LEFT JOIN "main"."tiers" direct_tier
+          ON LOWER(TRIM(s.tier)) =
+             LOWER(TRIM(direct_tier.tier_name))
+
+        -- Mapping match
+        LEFT JOIN "main"."mapping_tier_name" m
+          ON LOWER(TRIM(s.tier)) =
+             LOWER(TRIM(m.found_name))
+
+        LEFT JOIN "main"."tiers" mapped_tier
+          ON mapped_tier.id = m.tier_id
+      )
+
+      SELECT
+        COALESCE(tier_name, 'Others') AS tier_name,
+        COUNT(*) AS count
+      FROM sponsor_tiers
+      GROUP BY COALESCE(tier_name, 'Others')
+      ORDER BY count DESC
+    `;
+
+    const result = await executeSQL<{
+      tier_name: string;
+      count: number | string;
+    }>(token, tierDistributionSql);
+
+    for (const row of result.data || []) {
+      if (!row?.tier_name) continue;
+      dist[row.tier_name] = Number(row.count) || 0;
+    }
+  } catch (err) {
+    console.warn("Failed to compute tier distribution", err);
+  }
+
+  return dist;
+})(),
+
+        // Recent scrape logs
+        (async () => {
+          try {
+            const logsResult = await kaman.kdl.query({
+              lakeName: KDL_LAKEHOUSE,
+              schemaName: "main",
+              tableName: "scrape_logs",
+              orderBy: "scraped_at DESC",
+              limit: 5,
+            });
+            return (logsResult.data || []) as any[];
+          } catch {
+            // scrape_logs table may not exist yet
+            return [] as any[];
+          }
+        })(),
+
+        // Tracked events for this user
+        (async () => {
+          if (!userId) return [] as number[];
           try {
             const userEventsResult = await kaman.kdl.query({
               lakeName: KDL_LAKEHOUSE,
@@ -126,35 +148,31 @@ export async function GET() {
               where: `user_id = ${userId}`,
               limit: 10000,
             });
-
-          console.log("======================userEventsResult==========================")
-          console.log(userEventsResult)
-          console.log("======================userEventsResult==========================")
-
             const rows = (userEventsResult.data || []) as any[];
-            trackedEventIds = rows.map((r) => Number(r.event_id));
-            trackedEventsCount = trackedEventIds.length;
+            return rows.map((r) => Number(r.event_id));
           } catch (err) {
-            // ignore if table doesn't exist or query fails
             console.warn("Failed to fetch user_events for tracked count", err);
+            return [] as number[];
           }
-        }
-      }
-    } catch (err) {
-      // ignore token/decode errors
-    }
+        })(),
+      ]);
+
+    const totalEvents = events.length;
+    const activeEvents = events.filter((e: any) => e.status === "Active").length;
+    const upcomingEvents = events.filter((e: any) => e.status === "Upcoming").length;
+    const completedEvents = events.filter((e: any) => e.status === "Completed").length;
 
     return NextResponse.json({
       totalEvents,
       activeEvents,
       upcomingEvents,
       completedEvents,
-      totalSponsors,
-      changedSponsors,
+      totalSponsors: sponsorCounts.totalSponsors,
+      changedSponsors: sponsorCounts.changedSponsors,
       tierDistribution,
       recentLogs,
       events,
-      trackedEventsCount,
+      trackedEventsCount: trackedEventIds.length,
       trackedEventIds,
     });
   } catch (error: any) {

@@ -4,7 +4,6 @@ import { getToken } from "@/lib/auth";
 import type { UITool, Field } from "@yoctotta/kaman-connector";
 import {
   createTable,
-  getLastInsertedRow,
   tableExists,
   TABLES,
 } from "@/lib/kdl";
@@ -146,8 +145,8 @@ function buildCandidateProfile(
       scrapedProfile.contact_number ?? existingProfile.contact_number,
     website_url:
       scrapedProfile.website_url ??
-      existingProfile.website_url ??
-      normalizeStr(sponsorWebsiteUrl),
+      existingProfile.website_url ,
+      // normalizeStr(sponsorWebsiteUrl),
     description: scrapedProfile.description ?? existingProfile.description,
     sponsor_name: normalizeStr(sponsorName),
   };
@@ -303,32 +302,15 @@ async function extractProfileViaAgent(
   websiteUrl: string | null,
   existingDescription: string | null,
 ): Promise<ExtractedProfile> {
-  console.log("============extractProfileViaAgent================");
-  console.log("sponsorName", sponsorName);
-  console.log("websiteUrl", websiteUrl);
-  console.log("existingDescription", existingDescription);
-
-  console.log("============extractProfileViaAgent================");
-
   const sourceType = websiteUrl ? "website" : "name";
   const source = websiteUrl || sponsorName;
-  console.log("============extractProfileViaAgent source================");
-  console.log("sourceType", sourceType);
-  console.log("source", source);
-
-  console.log("============extractProfileViaAgent source================");
-
   const descriptionForPrompt =
-    existingDescription && existingDescription.trim()
-      ? existingDescription.trim()
-      : "Not available";
+    existingDescription?.trim() || "Not available";
 
-  const prompt = PROFILE_EXTRACTION_PROMPT.replace(
-    /\{\{sponsor_name\}\}/g,
-    sponsorName,
-  ).replace(/\{\{description\}\}/g, descriptionForPrompt);
+  const prompt = PROFILE_EXTRACTION_PROMPT
+    .replace(/\{\{sponsor_name\}\}/g, sponsorName)
+    .replace(/\{\{description\}\}/g, descriptionForPrompt);
 
-  console.log("==============>prompt", prompt);
   const sessionId = `scrape-profile-${Date.now()}-${Math.floor(
     Math.random() * 10000,
   )}`;
@@ -345,7 +327,6 @@ async function extractProfileViaAgent(
     description: null,
   };
   let gotToolResult = false;
-  let fullResponse = "";
 
   try {
     const streamPayload = {
@@ -354,79 +335,35 @@ async function extractProfileViaAgent(
       input: { type: "text", text: prompt },
       uiTools: [PROFILE_EXTRACTION_TOOL],
     };
-    console.log("[STREAM PAYLOAD]");
-    console.log(JSON.stringify(streamPayload, null, 2));
 
-    console.log("[STREAM] Starting stream...");
-
-    let msgCount = 0;
     for await (const msg of kaman.chat.sendMessage(streamPayload)) {
-      msgCount++;
-      console.log(
-        `[ProfileScrape] msg #${msgCount} | hasThought=${!!msg.thought} hasTool=${!!msg.tool} hasContent=${!!msg.content} hasError=${!!msg.error}`,
-      );
-      if (msg.thought) console.log(`[ProfileScrape] thought:`, msg.thought);
-      if (msg.content) {
-        console.log(`[ProfileScrape] content:`, msg.content);
-        fullResponse += msg.content;
-      }
-      if (msg.interrupt)
-        console.log(`[ProfileScrape] interrupt:`, msg.interrupt);
-
       if (msg.error) {
         console.error(`[ProfileScrape] Stream error`, msg.error);
       }
-      if (msg.tool) {
-        console.log("[TOOL DETECTED]");
-        console.log("[TOOL NAME]", msg.tool.toolName);
-        console.log("[TOOL ID]", msg.tool.id);
+      if (msg.tool?.toolName !== "return_profile") continue;
 
-        console.log("[TOOL ARGS]");
-        console.log(JSON.stringify(msg.tool.args, null, 2));
-        if (msg.tool && msg.tool.toolName === "return_profile") {
-          console.log("[MATCHED TOOL] return_sponsors");
+      gotToolResult = true;
+      const args = msg.tool.args || {};
+      profile = {
+        linkedin_url: normalizeStr(args.linkedin_url),
+        email: normalizeStr(args.email),
+        contact_number: normalizeStr(args.contact_number),
+        website_url: normalizeStr(args.website_url),
+        description: normalizeStr(args.description),
+      };
 
-          gotToolResult = true;
-
-          console.log("[STATE UPDATE] gotToolResult =", gotToolResult);
-
-          const args = msg.tool.args || {};
-          console.log("[ARGS]");
-          console.log(args);
-
-          profile = {
-            linkedin_url: normalizeStr(args.linkedin_url),
-            email: normalizeStr(args.email),
-            contact_number: normalizeStr(args.contact_number),
-            website_url: normalizeStr(args.website_url),
-            description: normalizeStr(args.description),
-          };
-
-          console.log(
-            `[ProfileScrape] Tool result | sponsor="${sponsorName}"`,
-            profile,
-          );
-
-          try {
-            await kaman.chat.respondToTool(sessionId, msg.tool.id, {
-              success: true,
-              message: "Profile received",
-            });
-          } catch (respondError: any) {
-            console.error(
-              `[ProfileScrape] respondToTool failed`,
-              respondError?.message,
-            );
-          }
-        }
-      } else {
-        console.log("[TOOL] No tool in this message");
+      try {
+        await kaman.chat.respondToTool(sessionId, msg.tool.id, {
+          success: true,
+          message: "Profile received",
+        });
+      } catch (respondError: any) {
+        console.error(
+          `[ProfileScrape] respondToTool failed`,
+          respondError?.message,
+        );
       }
     }
-
-    console.log(
-      `[ProfileScrape] Agent stream completed for sponsor="${sponsorName}" after ${msgCount} messages`,
-    );
   } catch (error: any) {
     console.error(
       `[ProfileScrape] Agent stream failed for sponsor="${sponsorName}"`,
@@ -434,72 +371,9 @@ async function extractProfileViaAgent(
     );
   }
 
-  if (!gotToolResult && fullResponse) {
-    console.warn(
-      `[ProfileScrape] Agent returned content without tool for sponsor="${sponsorName}"`,
-    );
-    console.log(`[ProfileScrape] content fallback:`, fullResponse);
-    try {
-      const jsonMatch = fullResponse.match(/\{[\s\S]*\}/);
-      if (jsonMatch) {
-        const parsed = JSON.parse(jsonMatch[0]);
-        profile = {
-          linkedin_url: normalizeStr(parsed.linkedin_url),
-          email: normalizeStr(parsed.email),
-          contact_number: normalizeStr(parsed.contact_number),
-          website_url: normalizeStr(parsed.website_url),
-          description: normalizeStr(parsed.description),
-        };
-        console.log(
-          `[ProfileScrape] Parsed fallback profile content for sponsor="${sponsorName}"`,
-          profile,
-        );
-      } else {
-        const text = fullResponse;
-        const extract = (label: string) => {
-          const regex = new RegExp(
-            `${label}[:\-–]?\s*(https?://[^\s,]+|[^\n,]+)`,
-            "i",
-          );
-          const match = text.match(regex);
-          return match ? match[1].trim() : null;
-        };
-
-        const extractedWebsite = extract("official website") || extract("website");
-        const extractedLinkedIn =
-          extract("linkedin company page") || extract("linkedin page") ||
-          extract("linkedin");
-        const extractedEmail = extract("email");
-        const extractedPhone = extract("phone number") || extract("phone");
-
-        if (extractedWebsite || extractedLinkedIn || extractedEmail || extractedPhone) {
-          profile = {
-            linkedin_url: normalizeStr(extractedLinkedIn),
-            email: normalizeStr(extractedEmail),
-            contact_number: normalizeStr(extractedPhone),
-            website_url: normalizeStr(extractedWebsite),
-            description: normalizeStr(text),
-          };
-          console.log(
-            `[ProfileScrape] Parsed fallback text profile content for sponsor="${sponsorName}"`,
-            profile,
-          );
-        }
-      }
-    } catch (parseError: any) {
-      console.error(
-        `[ProfileScrape] Fallback parse failed for sponsor="${sponsorName}"`,
-        parseError?.message,
-      );
-    }
-  }
-
-  if (!gotToolResult) {
-    console.warn(`[ProfileScrape] No tool result for sponsor="${sponsorName}"`);
-  }
-
   console.log(
-    `[ProfileScrape] extractProfileViaAgent stopped for sponsor="${sponsorName}" | gotToolResult=${gotToolResult}`,
+    `[ProfileScrape] Agent done | sponsor="${sponsorName}" | gotToolResult=${gotToolResult}`,
+    profile,
   );
 
   return profile;
@@ -583,12 +457,6 @@ async function insertSponsorProfile(
   fields: ProfileFields,
   now: string,
 ): Promise<boolean> {
-  console.log("=============insertSponsorProfile===============");
-  console.log("profileId", profileId);
-  console.log("sponsorId", sponsorId);
-  console.log("fields", fields);
-  console.log("=============insertSponsorProfile===============");
-
   const cols = `"id", "sponsor_id", "linkdin_url", "email", "website_url", "contact_number", "description", "sponsor_name", "created_at", "updated_at"`;
   const vals = [
     profileId,
@@ -616,13 +484,6 @@ async function updateSponsorProfile(
   fields: ProfileFields,
   now: string,
 ): Promise<boolean> {
-
-  console.log("[SponsorProfile] Updating profile", {
-    rowId,
-    fields,
-    now,
-  });
-
   const sql = `
     UPDATE "main"."sponsor_profile"
     SET
@@ -635,17 +496,66 @@ async function updateSponsorProfile(
       "updated_at"     = ${sqlVal(now)}
     WHERE "id" = ${rowId}
   `;
+  return execSQL(kaman, sql);
+}
 
-  console.log("[SponsorProfile] Generated SQL:", sql);
-
-  const result = await execSQL(kaman, sql);
-
-  console.log("[SponsorProfile] Update Result:", {
-    rowId,
-    success: result,
+/**
+ * Validate a sponsor exists. Returns the single SponsorRow, or null if missing.
+ */
+async function fetchSponsor(
+  kaman: any,
+  sponsorId: number,
+): Promise<SponsorRow | null> {
+  const result = await kaman.kdl.query({
+    lakeName: KDL_LAKEHOUSE,
+    schemaName: "main",
+    tableName: "sponsors",
+    columns: ["id", "name", "website_url"],
+    where: `id = ${sponsorId}`,
   });
+  const rows = Array.isArray(result?.data)
+    ? (result.data as unknown as SponsorRow[])
+    : [];
+  return rows[0] ?? null;
+}
 
-  return result;
+/**
+ * Allocate the next sponsor_profile id. Retries up to 3 times.
+ * Distinguishes "empty table" (safe to start at 1) from "fetch failed"
+ * (must NOT default to 1 — would collide with existing rows). Returns
+ * null when the lookup never succeeded.
+ */
+async function allocateNextProfileId(kaman: any): Promise<number | null> {
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const result = await kaman.kdl.query({
+        lakeName: KDL_LAKEHOUSE,
+        schemaName: "main",
+        tableName: "sponsor_profile",
+        orderBy: "id DESC",
+        limit: 1,
+      });
+      const rows = Array.isArray(result?.data) ? result.data : [];
+      if (rows.length === 0) return 1;
+      const lastId = Number((rows[0] as { id?: unknown })?.id ?? 0);
+      return (Number.isFinite(lastId) ? lastId : 0) + 1;
+    } catch (err) {
+      lastErr = err;
+      console.warn(
+        `[ProfileScrape] next-id lookup attempt ${attempt} failed:`,
+        (err as { message?: string })?.message,
+      );
+      if (attempt < 3) {
+        await new Promise((r) => setTimeout(r, 300 * attempt));
+      }
+    }
+  }
+  console.error(
+    `[ProfileScrape] Could not allocate profile id after retries`,
+    (lastErr as { message?: string })?.message,
+  );
+  return null;
 }
 
 // =====================================================
@@ -654,17 +564,17 @@ async function updateSponsorProfile(
 export async function POST(_request: NextRequest) {
   try {
     // -----------------------------------------------
-    // QUERY PARAMS
+    // PARAMS + AUTH
     // -----------------------------------------------
-    const { searchParams } = new URL(_request.url);
-    const sponsorIdParam = searchParams.get("sponsor_id");
-    console.log("=====================sponsorIdParam===================");
-    console.log(sponsorIdParam);
-    console.log("=====================sponsorIdParam===================");
+    const sponsorIdParam = new URL(_request.url).searchParams.get("sponsor_id");
+    const sponsorId = Number(sponsorIdParam);
+    if (!sponsorIdParam || !Number.isFinite(sponsorId) || sponsorId <= 0) {
+      return NextResponse.json(
+        { error: "Valid sponsor_id is required" },
+        { status: 400 },
+      );
+    }
 
-    // -----------------------------------------------
-    // AUTH
-    // -----------------------------------------------
     const token = await getToken();
     if (!token) {
       return NextResponse.json(
@@ -674,89 +584,70 @@ export async function POST(_request: NextRequest) {
     }
 
     console.log(
-      `[ProfileScrape] === START === lakehouse=${KDL_LAKEHOUSE} | expert=${PROFILE_SCRAPE_EXPERT_ID} | sponsor_id=${sponsorIdParam || "all"}`,
+      `[ProfileScrape] === START === lakehouse=${KDL_LAKEHOUSE} | expert=${PROFILE_SCRAPE_EXPERT_ID} | sponsor_id=${sponsorId}`,
     );
 
     const kaman = getKamanClient(token);
 
     // -----------------------------------------------
-    // ENSURE REQUIRED TABLES EXIST
+    // ENSURE REQUIRED TABLES EXIST (parallel)
     // -----------------------------------------------
-    for (const tableName of ["sponsors", "sponsor_profile"]) {
-      const exists = await tableExists(token, "main", tableName);
-      console.log(`[ProfileScrape] Table ${tableName} exists=${exists}`);
-      if (!exists) {
-        const tableDef = TABLES.find((t) => t.table_name === tableName);
-        if (tableDef) {
-          await createTable(token, tableDef);
-          console.log(`[ProfileScrape] Created table=${tableName}`);
+    await Promise.all(
+      ["sponsors", "sponsor_profile"].map(async (tableName) => {
+        const exists = await tableExists(token, "main", tableName);
+        if (!exists) {
+          const tableDef = TABLES.find((t) => t.table_name === tableName);
+          if (tableDef) {
+            await createTable(token, tableDef);
+            console.log(`[ProfileScrape] Created table=${tableName}`);
+          }
         }
-      }
-    }
-
-    const sponsorId = Number(sponsorIdParam);
-    if (!sponsorIdParam || !Number.isFinite(sponsorId) || sponsorId <= 0) {
-      return NextResponse.json(
-        { error: "Valid sponsor_id is required" },
-        { status: 400 },
-      );
-    }
+      }),
+    );
 
     // -----------------------------------------------
-    // FETCH SINGLE SPONSOR BY ID
+    // PARALLEL READS:
+    //   sponsor row, existing profile, next available profile id
     // -----------------------------------------------
-    console.log(`[ProfileScrape] Fetching sponsor_id=${sponsorId}`);
-    const sponsorResult = await kaman.kdl.query({
-      lakeName: KDL_LAKEHOUSE,
-      schemaName: "main",
-      tableName: "sponsors",
-      columns: ["id", "name", "website_url"],
-      where: `id = ${sponsorId}`,
-    });
+    const [sponsor, existing, nextProfileIdRaw] = await Promise.all([
+      fetchSponsor(kaman, sponsorId),
+      fetchExistingProfile(kaman, sponsorId).catch((err: any) => {
+        console.error(
+          `[ProfileScrape] fetchExistingProfile failed for sponsor_id=${sponsorId}`,
+          err?.message,
+        );
+        return undefined;
+      }),
+      allocateNextProfileId(kaman),
+    ]);
+console.log("=================Existing Details===============");
 
-    const sponsorsRows: SponsorRow[] = Array.isArray(sponsorResult.data)
-      ? (sponsorResult.data as unknown as SponsorRow[])
-      : [];
+console.log(sponsor,"=================sponsor")
 
-    if (sponsorsRows.length === 0) {
+console.log(existing,"=================existing")
+console.log(nextProfileIdRaw,"=================nextProfileIdRaw")
+
+console.log("=================Existing Details===============");
+
+    if (!sponsor) {
       return NextResponse.json({ error: "Sponsor not found" }, { status: 404 });
     }
-
-    const sponsor = sponsorsRows[0];
-    const sponsorWebsiteUrl = normalizeStr(sponsor.website_url);
-
-    // -----------------------------------------------
-    // GET NEXT PROFILE ID for inserts
-    // -----------------------------------------------
-    let nextProfileId = 1;
-    try {
-      const lastRow = await getLastInsertedRow(
-        token,
-        KDL_LAKEHOUSE,
-        "sponsor_profile",
-        "main",
-      );
-      console.log("=============lastRow===============");
-      console.log(lastRow);
-      console.log("=============lastRow===============");
-
-      if (lastRow && lastRow.id != null) {
-        const lastId = Number(lastRow.id);
-        if (Number.isFinite(lastId) && lastId >= 0) {
-          nextProfileId = lastId + 1;
-        }
-      }
-    } catch (error) {
-      console.log(
-        `[ProfileScrape] Failed getting last profile ID, starting at 1`,
-        error,
+    if (nextProfileIdRaw == null) {
+      return NextResponse.json(
+        {
+          error:
+            "Could not allocate profile id (lakehouse unreachable). Please retry.",
+        },
+        { status: 503 },
       );
     }
-    console.log(`[ProfileScrape] Starting profile ID=${nextProfileId}`);
+
+    const sponsorWebsiteUrl = normalizeStr(sponsor.website_url);
+    let nextProfileId = nextProfileIdRaw;
 
     // -----------------------------------------------
     // PROCESS SINGLE SPONSOR
-    //   fetch existing → call agent → insert or update
+    //   call agent → insert or update
     // -----------------------------------------------
     const processed = 1;
     let inserted = 0;
@@ -769,20 +660,6 @@ export async function POST(_request: NextRequest) {
 
     const now = new Date().toISOString();
 
-    let existing: ExistingProfileRow | undefined;
-    try {
-      existing = await fetchExistingProfile(kaman, sponsor.id);
-    } catch (fetchErr: any) {
-      console.error(
-        `[ProfileScrape] Failed fetching existing profile for sponsor_id=${sponsor.id}`,
-        fetchErr?.message,
-      );
-    }
-
-    if (existing) {
-      console.log(`[ProfileScrape] sponsor_id=${sponsor.id} already exists`);
-    }
-
     try {
       const scraped = await extractProfileViaAgent(
         kaman,
@@ -790,9 +667,6 @@ export async function POST(_request: NextRequest) {
         sponsorWebsiteUrl,
         existing?.description ?? null,
       );
-      console.log("=================== scraped data====================");
-      console.log(scraped);
-      console.log("=================== scraped data====================");
 
       const candidate = buildCandidateProfile(
         existing,

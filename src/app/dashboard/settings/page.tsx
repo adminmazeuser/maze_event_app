@@ -109,26 +109,36 @@ export default function SettingsPage() {
           }>("/api/tier-mapping"),
           apiFetch<{ data: string[] }>("/api/sponsor-tiers"),
         ]);
-
+console.log("tiersRes==============>",tiersRes)
+console.log("mappingsRes==============>",mappingsRes)
+console.log("sponsorTiersRes==============>",sponsorTiersRes)
         if (!active) return;
 
         const existingByName = new Map(
           mappingsRes.data.map((m) => [m.found_name.toLowerCase(), m]),
         );
+        // Canonical tier names — found-names that ARE one of these need no
+        // mapping (e.g. "Gold" -> Gold), so they're excluded from the list.
+        const tierNames = new Set(
+          tiersRes.data.map((t) => t.tier_name.toLowerCase()),
+        );
         const allFoundNames = new Set<string>([
           ...sponsorTiersRes.data,
           ...mappingsRes.data.map((m) => m.found_name),
         ]);
-        const rows: MappingRow[] = Array.from(allFoundNames).map((name) => {
-          const existing = existingByName.get(name.toLowerCase());
-          return {
-            foundName: name,
-            mapsTo: existing?.tier_name ?? "",
-            monetaryValue: existing?.monetary_value ?? 0,
-            existingId: existing?.id ?? null,
-            isDirty: false,
-          };
-        });
+
+        const rows: MappingRow[] = Array.from(allFoundNames)
+          .filter((name) => !tierNames.has(name.toLowerCase()))
+          .map((name) => {
+            const existing = existingByName.get(name.toLowerCase());
+            return {
+              foundName: name,
+              mapsTo: existing?.tier_name ?? "",
+              monetaryValue: existing?.monetary_value ?? 0,
+              existingId: existing?.id ?? null,
+              isDirty: false,
+            };
+          });
 
         setTiers(tiersRes.data);
         setMappings(rows);

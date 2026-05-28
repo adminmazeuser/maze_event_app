@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Calendar, Users, Bell, CreditCard, AlertTriangle, Star, Clock } from "lucide-react";
+import { Calendar, Users, Bell, CreditCard, AlertTriangle, Star, Clock, Loader2 } from "lucide-react";
 import { getUserFromCookie } from "@/lib/getUserFromCookie";
 import { fetchWithAuth } from "@/lib/utils";
 
@@ -168,6 +168,14 @@ console.log(stats,"==========>>>>");
       ).length
     : 0;
 
+  if (loading) {
+    return (
+      <div className="p-6 flex items-center justify-center min-h-[400px]">
+        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
   return (
     <div className="p-6">
       <div className="flex items-center justify-between mb-4">
@@ -176,8 +184,8 @@ console.log(stats,"==========>>>>");
             Welcome back, {user?.name || user?.email?.split("@")[0]}
           </h1>
           <p className="text-muted-foreground">
-            Here's what's happening with your tracked events and sponsors.
-          </p>
+  Here&apos;s what&apos;s happening with your tracked events and sponsors.
+</p>
         </div>
         
       </div>
