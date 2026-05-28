@@ -14,7 +14,7 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
+  AlertDialogTrigger, 
 } from "@/components/ui/alert-dialog";
 import {
   Table,
@@ -225,7 +225,7 @@ export function AdminEventsView() {
     setPage(1);
   }, [debouncedSearch, filterStatus, pageSize]);
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isFetching } = useQuery({
     queryKey: ["admin-events", page, pageSize, debouncedSearch, filterStatus],
     queryFn: async () => {
       const params = new URLSearchParams({
@@ -251,7 +251,10 @@ export function AdminEventsView() {
     limit: pageSize,
     total: data?.pagination?.total || 0,
   };
-  const loading = isLoading;
+  // isLoading is only true on the first fetch (placeholderData keeps prior
+  // results on refetch). isFetching covers search/filter/pagination refetches,
+  // so the skeleton shows for those too — same as the first render.
+  const loading = isLoading || isFetching;
 
   const invalidateEvents = () =>
     queryClient.invalidateQueries({ queryKey: ["admin-events"] });

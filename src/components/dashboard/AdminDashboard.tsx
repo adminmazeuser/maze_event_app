@@ -68,10 +68,8 @@ export default function DashboardPage() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [allLogs, setAllLogs] = useState<any[] | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [user] = useState<UserData | null>(() => getUserFromCookie());
   const [subscribers, setSubscribers] = useState<any[]>([]);
-  const [totalEventCount, setTotalEventCount] = useState(0);
   const router = useRouter();
   const [tierKeys, setTierKeys] = useState<string[]>([]);
   useEffect(() => {
@@ -112,23 +110,6 @@ export default function DashboardPage() {
 
   }, []);
 
- 
-
-  
-
-  const loadAllLogs = async () => {
-    setLoadingMore(true);
-    try {
-      const res = await fetchWithAuth("/api/scrape-logs?limit=100");
-      if (!res.ok) throw new Error("Failed to fetch logs");
-      const data = await res.json();
-      setAllLogs(data.data || []);
-    } catch (error) {
-      console.error("Error fetching all logs:", error);
-    } finally {
-      setLoadingMore(false);
-    }
-  };
 
   if (loading) {
     return (
@@ -294,74 +275,107 @@ export default function DashboardPage() {
         style={{ scrollbarWidth: "none", msOverflowStyle: "none" }}
       >
         <div className="grid gap-4 md:grid-cols-2">
-          <Card>
+          <Card className="h-full flex flex-col">
             <CardHeader>
               <CardTitle className="text-base">
                 Event Status Breakdown
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full bg-green-500" />
-                    <span className="text-sm text-muted-foreground">
-                      Active
-                    </span>
-                  </div>
-                  <span className="text-sm font-medium">
-                    {stats.activeEvents}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full bg-blue-500" />
-                    <span className="text-sm text-muted-foreground">
-                      Upcoming
-                    </span>
-                  </div>
-                  <span className="text-sm font-medium">
-                    {stats.upcomingEvents}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 rounded-full bg-gray-400" />
-                    <span className="text-sm text-muted-foreground">
-                      Completed
-                    </span>
-                  </div>
-                  <span className="text-sm font-medium">
-                    {stats.completedEvents}
-                  </span>
-                </div>
-              </div>
-              <div className="w-full h-2 bg-gray-200 rounded-full flex overflow-hidden dark:bg-gray-700">
-                {stats.activeEvents > 0 && (
-                  <div
-                    className="h-full bg-green-500"
-                    style={{
-                      width: `${(stats.activeEvents / (stats.activeEvents + stats.upcomingEvents + stats.completedEvents)) * 100}%`,
-                    }}
-                  />
-                )}
-                {stats.upcomingEvents > 0 && (
-                  <div
-                    className="h-full bg-blue-500"
-                    style={{
-                      width: `${(stats.upcomingEvents / (stats.activeEvents + stats.upcomingEvents + stats.completedEvents)) * 100}%`,
-                    }}
-                  />
-                )}
-                {stats.completedEvents > 0 && (
-                  <div
-                    className="h-full bg-gray-400"
-                    style={{
-                      width: `${(stats.completedEvents / (stats.activeEvents + stats.upcomingEvents + stats.completedEvents)) * 100}%`,
-                    }}
-                  />
-                )}
-              </div>
+            <CardContent className="flex-1 flex flex-col justify-between gap-6">
+              {(() => {
+                const statusTotal =
+                  stats.activeEvents +
+                  stats.upcomingEvents +
+                  stats.completedEvents;
+                const frac = (n: number) =>
+                  statusTotal > 0 ? (n / statusTotal) * 100 : 0;
+                const pct = (n: number) => Math.round(frac(n));
+                const rows = [
+                  {
+                    label: "Active",
+                    value: stats.activeEvents,
+                    color: "bg-green-500",
+                  },
+                  {
+                    label: "Upcoming",
+                    value: stats.upcomingEvents,
+                    color: "bg-blue-500",
+                  },
+                  {
+                    label: "Completed",
+                    value: stats.completedEvents,
+                    color: "bg-gray-400",
+                  },
+                ];
+
+                return (
+                  <>
+                    <div className="flex items-end justify-between">
+                      <div>
+                        <p className="text-xs text-muted-foreground">
+                          Total Events
+                        </p>
+                        <p className="text-3xl font-bold text-foreground leading-tight">
+                          {stats.totalEvents}
+                        </p>
+                      </div>
+                      <span className="text-xs text-muted-foreground">
+                        {statusTotal} tracked by status
+                      </span>
+                    </div>
+
+                    <div className="space-y-4">
+                      {rows.map((r) => (
+                        <div key={r.label} className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                              <div
+                                className={cn(
+                                  "w-3 h-3 rounded-full",
+                                  r.color,
+                                )}
+                              />
+                              <span className="text-sm text-muted-foreground">
+                                {r.label}
+                              </span>
+                            </div>
+                            <span className="text-sm font-medium">
+                              {r.value}
+                              <span className="ml-1 text-xs text-muted-foreground">
+                                ({pct(r.value)}%)
+                              </span>
+                            </span>
+                          </div>
+                          <div className="w-full h-1.5 bg-gray-200 rounded-full overflow-hidden dark:bg-gray-700">
+                            <div
+                              className={cn("h-full rounded-full", r.color)}
+                              style={{ width: `${frac(r.value)}%` }}
+                            />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between text-xs text-muted-foreground">
+                        <span>Status mix</span>
+                        <span>{pct(stats.activeEvents)}% active</span>
+                      </div>
+                      <div className="w-full h-2 bg-gray-200 rounded-full flex overflow-hidden dark:bg-gray-700">
+                        {rows.map((r) =>
+                          r.value > 0 ? (
+                            <div
+                              key={r.label}
+                              className={cn("h-full", r.color)}
+                              style={{ width: `${frac(r.value)}%` }}
+                            />
+                          ) : null,
+                        )}
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
             </CardContent>
           </Card>
 
@@ -455,9 +469,7 @@ export default function DashboardPage() {
                 return (
                   <div className="space-y-4">
                     {logs.map((log: any, idx: number) => {
-                      const event = stats.events.find(
-                        (e: any) => String(e.id) === String(log.event_id),
-                      );
+                     
                       return (
                         <div
                           key={`${log.id}-${log.scraped_at ?? idx}`}
@@ -474,7 +486,7 @@ export default function DashboardPage() {
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2 mb-1">
                               <span className="text-sm font-medium text-foreground">
-                                {event?.name || `Event #${log.event_id}`}
+                                {log?.event_name || `Event #${log.event_id}`}
                               </span>
                               {log.changes_detected && (
                                 <Badge

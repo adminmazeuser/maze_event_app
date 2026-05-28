@@ -177,7 +177,7 @@ export async function GET(request: NextRequest) {
             s.event_id,
             s.name,
             s.logo_url,
-            COALESCE(sp.website_url, s.website_url) AS website_url,
+            sp.website_url AS website_url,
             sp.email AS "contactEmail",
             sp.linkdin_url AS linkdin_url,
             sp.contact_number AS contact_number,

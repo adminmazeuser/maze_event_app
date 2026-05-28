@@ -90,6 +90,7 @@ export function SubscriberSponsorsView() {
   const [view, setView] = useState<"grouped" | "table">("grouped");
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [filterEvent, setFilterEvent] = useState("all");
   const [filterTier, setFilterTier] = useState("all");
   const [page, setPage] = useState(1);
@@ -105,9 +106,14 @@ export function SubscriberSponsorsView() {
   );
 
   useEffect(() => {
+    const id = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 350);
+    return () => clearTimeout(id);
+  }, [searchQuery]);
+
+  useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setPage(1);
-  }, [searchQuery, filterEvent, filterTier, selectedSponsors, pageSize]);
+  }, [debouncedSearch, filterEvent, filterTier, selectedSponsors, pageSize]);
 
   const subscriberQueryString = useMemo(() => {
     const query = new URLSearchParams();
@@ -115,8 +121,9 @@ export function SubscriberSponsorsView() {
     query.set("limit", String(pageSize));
     if (selectedSponsors.length > 0)
       query.set("sponsors", selectedSponsors.join(","));
+    if (debouncedSearch) query.set("search", debouncedSearch);
     return query.toString();
-  }, [page, pageSize, selectedSponsors]);
+  }, [page, pageSize, selectedSponsors, debouncedSearch]);
 
   const { data: subscriberData, isLoading: loading } = useQuery({
     queryKey: ["subscriber-sponsors", subscriberQueryString],
@@ -219,17 +226,12 @@ export function SubscriberSponsorsView() {
 
   const allFilteredSponsors = useMemo(() => {
     return sponsors.filter((sp) => {
-      if (
-        searchQuery &&
-        !sp.name.toLowerCase().includes(searchQuery.toLowerCase())
-      )
-        return false;
       if (filterEvent !== "all" && String(sp.event_id) !== filterEvent)
         return false;
       if (filterTier !== "all" && sp.tier !== filterTier) return false;
       return true;
     });
-  }, [sponsors, searchQuery, filterEvent, filterTier]);
+  }, [sponsors, filterEvent, filterTier]);
 
   const paginatedSponsors = allFilteredSponsors;
 

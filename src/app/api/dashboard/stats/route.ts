@@ -28,19 +28,52 @@ export async function GET() {
     // handling and returns safe defaults so a single missing table can't
     // fail the whole dashboard.
     // -------------------------------------------------------------------
-    const [events, sponsorCounts, tierDistribution, recentLogs, trackedEventIds] =
+    const [ eventCounts, sponsorCounts, tierDistribution, recentLogs, trackedEventIds] =
       await Promise.all([
-        // Events (no try/catch: a failure here should 500 the request)
-        (async () => {
-          const eventsResult = await kaman.kdl.query({
-            lakeName: KDL_LAKEHOUSE,
-            schemaName: "main",
-            tableName: "events",
-          });
-          return (eventsResult.data || []) as any[];
-        })(),
+        // Events
+        // (async () => {
+        //   const eventsResult = await kaman.kdl.query({
+        //     lakeName: KDL_LAKEHOUSE,
+        //     schemaName: "main",
+        //     tableName: "events",
+        //   });
+        //   return (eventsResult.data || []) as any[];
+        // })(),
 
-        // Sponsor counts — total + changed in a single query
+        // Event counts by status — using SQL
+        (async () => {
+          try {
+            const sql = `
+              SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN status = 'Active' THEN 1 ELSE 0 END) AS activeEvents,
+                SUM(CASE WHEN status = 'Upcoming' THEN 1 ELSE 0 END) AS upcomingEvents,
+                SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END) AS completedEvents
+              FROM "main"."events"
+            `;
+            const res = await executeSQL<{
+              total: number | string;
+              activeEvents: number | string;
+              upcomingEvents: number | string;
+              completedEvents: number | string;
+            }>(token, sql);
+            const row = res.data?.[0];
+            return {
+              totalEvents: Number(row?.total) || 0,
+              activeEvents: Number(row?.activeEvents) || 0,
+              upcomingEvents: Number(row?.upcomingEvents) || 0,
+              completedEvents: Number(row?.completedEvents) || 0,
+            };
+          } catch (err) {
+            console.warn("Failed to fetch event counts", err);
+            return {
+              totalEvents: 0,
+              activeEvents: 0,
+              upcomingEvents: 0,
+              completedEvents: 0,
+            };
+          }
+        })(),
         (async () => {
           try {
             const sql = `
@@ -119,48 +152,71 @@ export async function GET() {
   return dist;
 })(),
 
-        // Recent scrape logs
+        // Recent scrape logs with event data
         (async () => {
           try {
-            const logsResult = await kaman.kdl.query({
-              lakeName: KDL_LAKEHOUSE,
-              schemaName: "main",
-              tableName: "scrape_logs",
-              orderBy: "scraped_at DESC",
-              limit: 5,
-            });
-            return (logsResult.data || []) as any[];
-          } catch {
-            // scrape_logs table may not exist yet
+            const sql = `
+              SELECT
+                sl.id,
+                sl.event_id,
+                sl.scraped_at,
+                sl.summary,
+                sl.changes_detected,
+               
+                e.id as event_id_ref,
+                e.name as event_name,
+                e.status as event_status,
+                e.location as event_location,
+              FROM "main"."scrape_logs" sl
+              LEFT JOIN "main"."events" e ON sl.event_id = e.id
+              ORDER BY sl.scraped_at DESC
+              LIMIT 5
+            `;
+            const res = await executeSQL<any>(token, sql);
+            return (res.data || []) as any[];
+          } catch (err) {
+            console.warn("Failed to fetch scrape logs", err);
             return [] as any[];
           }
         })(),
 
-        // Tracked events for this user
+        // Tracked events for this user with event data
         (async () => {
-          if (!userId) return [] as number[];
+          if (!userId) return { ids: [] as number[], events: [] as any[] };
+          console.log("userid,",userId);
+          
           try {
-            const userEventsResult = await kaman.kdl.query({
-              lakeName: KDL_LAKEHOUSE,
-              schemaName: "main",
-              tableName: "user_events",
-              columns: ["event_id"],
-              where: `user_id = ${userId}`,
-              limit: 10000,
-            });
-            const rows = (userEventsResult.data || []) as any[];
-            return rows.map((r) => Number(r.event_id));
+            const sql = `
+              SELECT
+                ue.event_id,
+                e.id,
+                e.name,
+                e.status,
+                e.location,
+                e.description
+              FROM "main"."user_events" ue
+              LEFT JOIN "main"."events" e ON ue.event_id = e.id
+              WHERE ue.user_id = ${userId}
+              LIMIT 10000
+            `;
+            const res = await executeSQL<any>(token, sql);
+            const rows = (res.data || []) as any[];
+            const ids = rows.map((r) => Number(r.event_id));
+            return { 
+              ids, 
+              events: rows 
+            };
           } catch (err) {
-            console.warn("Failed to fetch user_events for tracked count", err);
-            return [] as number[];
+            console.warn("Failed to fetch user events", err);
+            return { ids: [] as number[], events: [] as any[] };
           }
         })(),
       ]);
 
-    const totalEvents = events.length;
-    const activeEvents = events.filter((e: any) => e.status === "Active").length;
-    const upcomingEvents = events.filter((e: any) => e.status === "Upcoming").length;
-    const completedEvents = events.filter((e: any) => e.status === "Completed").length;
+    const totalEvents = eventCounts.totalEvents;
+    const activeEvents = eventCounts.activeEvents;
+    const upcomingEvents = eventCounts.upcomingEvents;
+    const completedEvents = eventCounts.completedEvents;
 
     return NextResponse.json({
       totalEvents,
@@ -171,9 +227,9 @@ export async function GET() {
       changedSponsors: sponsorCounts.changedSponsors,
       tierDistribution,
       recentLogs,
-      events,
-      trackedEventsCount: trackedEventIds.length,
-      trackedEventIds,
+      trackedEventsCount: trackedEventIds.ids.length,
+      trackedEventIds: trackedEventIds.ids,
+      trackedEvents: trackedEventIds.events,
     });
   } catch (error: any) {
     console.error("Error fetching dashboard stats:", error);

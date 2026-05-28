@@ -50,6 +50,15 @@ export async function GET(request: NextRequest) {
         .filter(Boolean) || [];
 
     /**
+     * FREE-TEXT SEARCH
+     * Example:
+     * ?search=goog
+     */
+
+    const searchTerm =
+      searchParams.get("search")?.trim() || "";
+
+    /**
      * ============================================================
      * CONFIG
      * ============================================================
@@ -166,6 +175,24 @@ export async function GET(request: NextRequest) {
       `);
     }
 
+    /**
+     * FREE-TEXT SEARCH FILTER
+     */
+
+    if (searchTerm) {
+      const safeSearch = searchTerm.replace(/'/g, "''");
+      filters.push(`
+        LOWER(
+          COALESCE(
+            s.mapped_sponsor_name,
+            s.name
+          )
+        ) LIKE LOWER(
+          '%${safeSearch}%'
+        )
+      `);
+    }
+
     const whereClause = `
       WHERE ${filters.join(" AND ")}
     `;
@@ -185,7 +212,7 @@ export async function GET(request: NextRequest) {
 
     COALESCE(t.tier_name, s.tier) AS tier,
 
-    COALESCE(sp.website_url, s.website_url) AS website_url,
+    sp.website_url AS website_url,
 
     s.changed,
 

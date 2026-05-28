@@ -26,477 +26,671 @@ const quoteSQLString = (value: string | number | null | undefined) => {
 // GET: Retrieve all events
 export async function GET(request: NextRequest) {
   try {
-  console.log("\n================ GET EVENTS API ================");
+    console.log(
+      "\n================ GET EVENTS API ================"
+    );
 
-    /**
-     * ============================================================
-     * STEP 1: QUERY PARAMS
-     * ============================================================
-     */
+    // ============================================================
+    // HELPERS
+    // ============================================================
 
-    const { searchParams } = new URL(request.url);
+    const escapeSql = (
+      value: string
+    ) => value.replace(/'/g, "''");
 
-    const page = Number(searchParams.get("page") || 1);
-    const limit = Number(searchParams.get("limit") || 10);
-    const offset = (page - 1) * limit;
+    // ============================================================
+    // QUERY PARAMS
+    // ============================================================
 
-    const tier = searchParams.get("tier");
-    const changedParam = searchParams.get("changed");
-    const search = searchParams.get("search")?.trim() || null;
-    const statusParam = searchParams.get("status")?.trim() || null;
+    const { searchParams } =
+      new URL(request.url);
 
-    const ALLOWED_STATUSES = ["Active", "Upcoming", "Completed"];
+    const page = Math.max(
+      1,
+      Number(
+        searchParams.get("page") || 1
+      )
+    );
+
+    const limit = Math.min(
+      100,
+      Math.max(
+        1,
+        Number(
+          searchParams.get(
+            "limit"
+          ) || 10
+        )
+      )
+    );
+
+    const offset =
+      (page - 1) * limit;
+
+    const tier =
+      searchParams
+        .get("tier")
+        ?.trim() || null;
+
+    const changedParam =
+      searchParams.get(
+        "changed"
+      );
+
+    const search =
+      searchParams
+        .get("search")
+        ?.trim() || null;
+
+    const statusParam =
+      searchParams
+        .get("status")
+        ?.trim() || null;
+
+    const eventName =
+      searchParams
+        .get("eventName")
+        ?.trim() || null;
+
+    const startDate =
+      searchParams
+        .get("startDate")
+        ?.trim() || null;
+
+    const endDate =
+      searchParams
+        .get("endDate")
+        ?.trim() || null;
+
+    const includePast =
+      searchParams.get(
+        "includePast"
+      ) === "true";
+
+    const eventIdsParam =
+      searchParams
+        .get("eventIds")
+        ?.trim() || null;
+
+    const requestedEventIds: number[] =
+      eventIdsParam
+        ? eventIdsParam
+            .split(",")
+            .map((s) =>
+              Number(s.trim())
+            )
+            .filter(
+              (n) =>
+                Number.isFinite(
+                  n
+                ) && n > 0
+            )
+        : [];
+
+    const ALLOWED_STATUSES =
+      [
+        "Active",
+        "Upcoming",
+        "Completed",
+      ];
+
     const status =
-      statusParam && ALLOWED_STATUSES.includes(statusParam) ? statusParam : null;
+      statusParam &&
+      ALLOWED_STATUSES.includes(
+        statusParam
+      )
+        ? statusParam
+        : null;
 
     const changed =
-      changedParam?.toLowerCase() === "true"
+      changedParam?.toLowerCase() ===
+      "true"
         ? true
-        : changedParam?.toLowerCase() === "false"
+        : changedParam?.toLowerCase() ===
+            "false"
           ? false
           : null;
-    const eventName = searchParams.get("eventName")?.trim() || null;
-    const startDate = searchParams.get("startDate")?.trim() || null;
-    const endDate = searchParams.get("endDate")?.trim() || null;
-    const includePast = searchParams.get("includePast") === "true";
 
-    const eventIdsParam = searchParams.get("eventIds")?.trim() || null;
-    const requestedEventIds: number[] = eventIdsParam
-      ? eventIdsParam
-          .split(",")
-          .map((s) => Number(s.trim()))
-          .filter((n) => Number.isFinite(n) && n > 0)
-      : [];
+    console.log({
+      page,
+      limit,
+      offset,
+      tier,
+      changed,
+      search,
+      status,
+      includePast,
+      requestedEventIds,
+    });
 
-  console.log({ page, limit, offset, tier, changed, search, status, includePast, requestedEventIds });
+    // ============================================================
+    // TABLE CONFIG
+    // ============================================================
 
-    /**
-     * ============================================================
-     * STEP 2: TABLE CONFIG
-     * ============================================================
-     */
+    const lakeName =
+      process.env
+        .KDL_LAKEHOUSE ||
+      "mazeevents";
 
-    const lakeName = process.env.KDL_LAKEHOUSE || "mazeevents";
-    const schema = EVENTS_TABLE?.schema_name || "main";
-    const table = EVENTS_TABLE?.table_name || "events";
+    const schema =
+      EVENTS_TABLE
+        ?.schema_name ||
+      "main";
 
-    /**
-     * ============================================================
-     * STEP 3: AUTH (OPTIONAL)
-     * ============================================================
-     */
+    const table =
+      EVENTS_TABLE
+        ?.table_name ||
+      "events";
 
-    const token = await getToken();
-  console.log("Token===============>", token);
+    // ============================================================
+    // AUTH
+    // ============================================================
+
+    const token =
+      await getToken();
 
     let user: any = null;
-    let userId: string | number | null = null;
-    let effectiveRole: "admin" | "subscriber" | "public" = "public";
+
+    let userId:
+      | string
+      | number
+      | null = null;
+
+    let effectiveRole:
+      | "admin"
+      | "subscriber"
+      | "public" =
+      "public";
 
     if (token) {
-      const kamanUser = await getCachedKamanUser(token);
+      const kamanUser =
+        await getCachedKamanUser(
+          token
+        );
+
       if (kamanUser) {
         user = {
-          id: String(kamanUser.id || ""),
-          email: kamanUser.email || "",
-          name: kamanUser.name || kamanUser.username || "",
-          roles: kamanUser.roles,
+          id: String(
+            kamanUser.id || ""
+          ),
+          email:
+            kamanUser.email || "",
+          name:
+            kamanUser.name ||
+            kamanUser.username ||
+            "",
+          roles:
+            kamanUser.roles,
         };
       }
 
-      const decoded = decodeJWT(token);
+      const decoded =
+        decodeJWT(token);
 
-      userId = decoded?.id;
+      userId =
+        decoded?.id || null;
 
-      const roles: string[] = user?.roles?.map((r: any) => r.name) || [];
+      const roles: string[] =
+        user?.roles?.map(
+          (r: any) => r.name
+        ) || [];
 
-      const isAdmin =
-        roles.includes("Admin") || roles.includes("Client Administrator");
+      const roleSet =
+        new Set(roles);
 
-      const isSubscriber = roles.includes("Subscriber");
-
-      /**
-       * ============================================================
-       * STEP 4: EFFECTIVE ROLE (derived from kaman roles)
-       * ============================================================
-       */
-
-      if (isAdmin) {
-        effectiveRole = "admin";
-      } else if (isSubscriber) {
-        effectiveRole = "subscriber";
+      if (
+        roleSet.has(
+          "Admin"
+        ) ||
+        roleSet.has(
+          "Client Administrator"
+        )
+      ) {
+        effectiveRole =
+          "admin";
+      } else if (
+        roleSet.has(
+          "Subscriber"
+        )
+      ) {
+        effectiveRole =
+          "subscriber";
       }
     }
 
-  console.log({ userId, effectiveRole });
-
-    const kaman = getKamanClient(token || undefined);
-
-    /**
-     * ============================================================
-     * SUBSCRIBER FLOW: Paginated Sponsors with Event Details
-     * ============================================================
-     */
-   if (effectiveRole === "subscriber" && userId) {
-
-  console.log("Subscriber========================>", userId);
-
-  // Step 1: Fetch subscriber's event IDs
-  const subscriberEventsSQL = `
-    SELECT DISTINCT event_id
-    FROM "${schema}"."user_events"
-    WHERE user_id = ${userId}
-  `;
-
-  console.log(
-    "[Sponsors API] Fetching subscriber events with SQL:",
-    subscriberEventsSQL,
-  );
-
-  let subscriberEventsResult;
-
-  try {
-    subscriberEventsResult = await kaman.kdl.executeSQL(
-      subscriberEventsSQL,
-      lakeName,
-    );
-
-    console.log(
-      "=============================>",
-      subscriberEventsResult,
-    );
-  } catch (error) {
-    console.error(
-      "[Sponsors API] Error fetching subscriber events:",
-      error,
-    );
-
-    throw error;
-  }
-
-  const subscribedEventIds = ((subscriberEventsResult?.data || []) as unknown[]).map(
-    (row) => {
-      const rowData = row as Record<string, unknown>;
-      return Number(rowData.event_id);
-    },
-  );
-
-  console.log(
-    "[Sponsors API] Subscriber event IDs:",
-    subscribedEventIds,
-  );
-
-  // If the caller passed `eventIds`, intersect with the subscriber's
-  // subscriptions so a subscriber can never query events they don't own.
-  const effectiveEventIds = requestedEventIds.length
-    ? subscribedEventIds.filter((id) => requestedEventIds.includes(id))
-    : subscribedEventIds;
-
-  // Return empty if subscriber has no matching events
-  if (effectiveEventIds.length === 0) {
-    return NextResponse.json({
-      data: [],
-      pagination: {
-        page,
-        limit,
-        total: 0,
-        totalPages: 0,
-      },
+    console.log({
+      userId,
+      effectiveRole,
     });
-  }
 
-  // Step 2: Get paginated events for subscriber's events, including those without sponsors
-  const eventIdPlaceholders = effectiveEventIds.join(", ");
+    // ============================================================
+    // KAMAN CLIENT
+    // ============================================================
 
-  const filters: string[] = [
-    `e.id IN (${eventIdPlaceholders})`,
-  ];
+    const kaman =
+      getKamanClient(
+        token || undefined
+      );
 
-  // When `includePast` is false, exclude Completed events. An explicit
-  // `status` filter (if set) takes precedence below.
-  if (!includePast && !status) {
-    filters.push(`e.status IN ('Active', 'Upcoming')`);
-  }
+    // ============================================================
+    // SUBSCRIBER FLOW
+    // ============================================================
 
-  // Sponsor Tier Filter
-  if (tier) {
-    filters.push(
-      `(LOWER(COALESCE(t.tier_name, s.tier)) LIKE LOWER('%${tier.replace(/'/g, "''")}%') OR s.id IS NULL)`
-    );
-  }
+    if (
+      effectiveRole ===
+        "subscriber" &&
+      userId
+    ) {
+      const subscriberEventsSQL = `
+        SELECT DISTINCT event_id
+        FROM "${schema}"."user_events"
+        WHERE user_id = ${Number(
+          userId
+        )}
+      `;
 
-  // Sponsor Changed Filter
-  if (changed !== null) {
-    filters.push(
-      `(s.changed = ${changed ? "true" : "false"} OR s.id IS NULL)`
-    );
-  }
+      const subscriberEventsResult =
+        await kaman.kdl.executeSQL(
+          subscriberEventsSQL,
+          lakeName
+        );
 
-  // Event Status Filter
-  if (status) {
-    filters.push(
-      `LOWER(e.status) = LOWER('${status.replace(/'/g, "''")}')`
-    );
-  }
+      const subscribedEventIds =
+        (
+          subscriberEventsResult?.data ||
+          []
+        ).map((row: any) =>
+          Number(
+            row.event_id
+          )
+        );
 
-  // Event Name Filter
-  if (eventName) {
-    filters.push(
-      `LOWER(e.name) LIKE LOWER('%${eventName.replace(/'/g, "''")}%')`
-    );
-  }
+      const effectiveEventIds =
+        requestedEventIds.length
+          ? subscribedEventIds.filter(
+              (id) =>
+                requestedEventIds.includes(
+                  id
+                )
+            )
+          : subscribedEventIds;
 
-  // Subscriber search → sponsor name only.
-  if (search) {
-    const escaped = search.replace(/'/g, "''");
-    filters.push(`LOWER(COALESCE(s.name, '')) LIKE LOWER('%${escaped}%')`);
-  }
+      if (
+        effectiveEventIds.length ===
+        0
+      ) {
+        return NextResponse.json(
+          {
+            data: [],
+            pagination: {
+              page,
+              limit,
+              total: 0,
+              totalPages: 0,
+            },
+          }
+        );
+      }
 
-  // Event Date Range Filter
-  if (startDate && endDate) {
-    filters.push(`
-      (
-        e.start_date BETWEEN '${startDate}' AND '${endDate}'
-        OR
-        e.end_date BETWEEN '${startDate}' AND '${endDate}'
-      )
-    `);
-  }
+      // ============================================================
+      // FILTERS
+      // ============================================================
 
-  const whereClause = filters.length
-    ? `WHERE ${filters.join(" AND ")}`
-    : "";
+      const filters: string[] =
+        [];
 
-  const sponsorsCountSQL = `
-    SELECT COUNT(DISTINCT s.id) AS total
-    FROM "${schema}"."${table}" e
+      filters.push(
+        `e.id IN (${effectiveEventIds.join(
+          ","
+        )})`
+      );
 
-    LEFT JOIN "${schema}"."sponsors" s
-      ON e.id = s.event_id
+      if (
+        !includePast &&
+        !status
+      ) {
+        filters.push(`
+          e.status IN ('Active', 'Upcoming')
+        `);
+      }
 
-    LEFT JOIN "${schema}"."mapping_tier_name" m
-      ON m.found_name = s.tier
+      if (tier) {
+        filters.push(`
+          (
+            LOWER(COALESCE(t.tier_name, s.tier))
+            LIKE LOWER('%${escapeSql(tier)}%')
+            OR s.id IS NULL
+          )
+        `);
+      }
 
-    LEFT JOIN "${schema}"."tiers" t
-      ON t.id = m.tier_id
+      if (
+        changed !== null
+      ) {
+        filters.push(`
+          (
+            s.changed = ${changed}
+            OR s.id IS NULL
+          )
+        `);
+      }
 
-    ${whereClause}
-  `;
+      if (status) {
+        filters.push(`
+          LOWER(e.status)
+          = LOWER('${escapeSql(status)}')
+        `);
+      }
 
-  const sponsorsDataSQL = `
-    SELECT
-      COALESCE(s.id::text, '') AS id,
-      e.id AS event_id,
-      COALESCE(s.name, '') AS name,
-      COALESCE(s.logo_url, '') AS logo_url,
-      COALESCE(s.tier, '') AS raw_tier,
-      COALESCE(t.tier_name, '') AS canonical_tier,
-      COALESCE(s.website_url, '') AS website_url,
-      COALESCE(s.changed, false) AS changed,
-      COALESCE(s.created_at::text, '') AS created_at,
-      COALESCE(s.updated_at::text, '') AS updated_at,
+      if (eventName) {
+        filters.push(`
+          LOWER(e.name)
+          LIKE LOWER('%${escapeSql(eventName)}%')
+        `);
+      }
 
-      e.name AS event_name,
-      e.description AS event_description,
-      e.start_date,
-      e.end_date,
-      e.location,
-      e.status
+      if (search) {
+        filters.push(`
+          LOWER(COALESCE(s.name, ''))
+          LIKE LOWER('%${escapeSql(search)}%')
+        `);
+      }
 
-    FROM "${schema}"."${table}" e
+      if (
+        startDate &&
+        endDate
+      ) {
+        filters.push(`
+          (
+            e.start_date BETWEEN '${escapeSql(startDate)}'
+            AND '${escapeSql(endDate)}'
 
-    LEFT JOIN "${schema}"."sponsors" s
-      ON e.id = s.event_id
+            OR
 
-    LEFT JOIN "${schema}"."mapping_tier_name" m
-      ON m.found_name = s.tier
+            e.end_date BETWEEN '${escapeSql(startDate)}'
+            AND '${escapeSql(endDate)}'
+          )
+        `);
+      }
 
-    LEFT JOIN "${schema}"."tiers" t
-      ON t.id = m.tier_id
+      const whereClause =
+        filters.length
+          ? `WHERE ${filters.join(
+              " AND "
+            )}`
+          : "";
 
-    ${whereClause}
+      // ============================================================
+      // COUNT QUERY
+      // ============================================================
 
-    ORDER BY e.id DESC, s.id DESC
-    LIMIT ${limit}
-    OFFSET ${offset}
-  `;
+      const sponsorsCountSQL = `
+        SELECT COUNT(DISTINCT s.id) AS total
 
-  console.log(
-    "[Sponsors API] Sponsors count SQL:",
-    sponsorsCountSQL,
-  );
+        FROM "${schema}"."${table}" e
 
-  console.log(
-    "[Sponsors API] Sponsors data SQL:",
-    sponsorsDataSQL,
-  );
+        LEFT JOIN "${schema}"."sponsors" s
+          ON e.id = s.event_id
 
-  let sponsorsCountResult;
-  let sponsorsDataResult;
+        LEFT JOIN "${schema}"."mapping_tier_name" m
+          ON m.found_name = s.tier
 
-  try {
-    [sponsorsCountResult, sponsorsDataResult] = await Promise.all([
-      kaman.kdl.executeSQL(sponsorsCountSQL, lakeName),
-      kaman.kdl.executeSQL(sponsorsDataSQL, lakeName),
-    ]);
-  } catch (error: any) {
-    console.error(
-      "[Sponsors API] Error executing sponsors queries:",
-      error,
-    );
+        LEFT JOIN "${schema}"."tiers" t
+          ON t.id = m.tier_id
 
-    console.error(
-      "[Sponsors API] Error details:",
-      {
-        message: error?.message,
-        status: error?.status,
-        body: error?.body,
-      },
-    );
+        ${whereClause}
+      `;
 
-    throw error;
-  }
+      // ============================================================
+      // DATA QUERY
+      // ============================================================
 
-  const totalSponsors = Number(
-    (sponsorsCountResult?.data?.[0] as any)?.total || 0,
-  );
+      const sponsorsDataSQL = `
+        SELECT
+          COALESCE(s.id::text, '') AS id,
+          e.id AS event_id,
 
-  const sponsors = ((sponsorsDataResult?.data || []) as unknown[]).map(
-    (row) => row as Record<string, unknown>,
-  );
+          COALESCE(s.name, '') AS name,
 
-  console.log(
-    "[Sponsors API] Sponsors count:",
-    sponsors.length,
-    "page:",
-    page,
-  );
+          COALESCE(s.logo_url, '') AS logo_url,
 
-  // Step 3: Build response
-  const responseData = sponsors.map((sponsor) => ({
-    id: sponsor.id,
-    user_id: userId,
+          COALESCE(s.tier, '') AS raw_tier,
 
-    name: sponsor.name,
+          COALESCE(t.tier_name, '') AS canonical_tier,
 
-    tier:
-      (sponsor.canonical_tier as string | null) ??
-      sponsor.raw_tier,
+          COALESCE(s.website_url, '') AS website_url,
 
-    logo_url: sponsor.logo_url,
-    website_url: sponsor.website_url,
+          COALESCE(s.changed, false) AS changed,
 
-    changed: sponsor.changed,
+          COALESCE(s.created_at::text, '') AS created_at,
 
-    created_at: sponsor.created_at,
-    updated_at: sponsor.updated_at,
+          COALESCE(s.updated_at::text, '') AS updated_at,
 
-    event: {
-      id: sponsor.event_id,
-      name: sponsor.event_name,
-      description: sponsor.event_description,
-      start_date: sponsor.start_date,
-      end_date: sponsor.end_date,
-      location: sponsor.location,
-      status: sponsor.status,
-      user_id: userId,
-    },
-  }));
+          e.name AS event_name,
+          e.description AS event_description,
+          e.start_date,
+          e.end_date,
+          e.location,
+          e.status
 
-  return NextResponse.json({
-    data: responseData,
+        FROM "${schema}"."${table}" e
 
-    pagination: {
-      page,
-      limit,
-      total: totalSponsors,
-      totalPages: Math.ceil(totalSponsors / limit),
-    },
-  });
+        LEFT JOIN "${schema}"."sponsors" s
+          ON e.id = s.event_id
+
+        LEFT JOIN "${schema}"."mapping_tier_name" m
+          ON m.found_name = s.tier
+
+        LEFT JOIN "${schema}"."tiers" t
+          ON t.id = m.tier_id
+
+        ${whereClause}
+
+        ORDER BY e.id DESC, s.id DESC
+
+        LIMIT ${limit}
+        OFFSET ${offset}
+      `;
+
+      const [
+        sponsorsCountResult,
+        sponsorsDataResult,
+      ] = await Promise.all([
+        kaman.kdl.executeSQL(
+          sponsorsCountSQL,
+          lakeName
+        ),
+
+        kaman.kdl.executeSQL(
+          sponsorsDataSQL,
+          lakeName
+        ),
+      ]);
+
+      const totalSponsors =
+        Number(
+          (
+            sponsorsCountResult
+              ?.data?.[0] as any
+          )?.total || 0
+        );
+
+      const sponsors =
+        (
+          sponsorsDataResult?.data ||
+          []
+        ) as any[];
+
+      // ============================================================
+      // RESPONSE
+      // ============================================================
+
+      const responseData =
+        sponsors.map(
+          (sponsor) => ({
+            id: sponsor.id,
+
+            user_id:
+              userId,
+
+            name:
+              sponsor.name,
+
+            tier:
+              sponsor.canonical_tier ||
+              sponsor.raw_tier,
+
+            logo_url:
+              sponsor.logo_url,
+
+            website_url:
+              sponsor.website_url,
+
+            changed:
+              sponsor.changed,
+
+            created_at:
+              sponsor.created_at,
+
+            updated_at:
+              sponsor.updated_at,
+
+            event: {
+              id: sponsor.event_id,
+
+              name:
+                sponsor.event_name,
+
+              description:
+                sponsor.event_description,
+
+              start_date:
+                sponsor.start_date,
+
+              end_date:
+                sponsor.end_date,
+
+              location:
+                sponsor.location,
+
+              status:
+                sponsor.status,
+
+              user_id:
+                userId,
+            },
+          })
+        );
+
+      return NextResponse.json({
+        data: responseData,
+
+        pagination: {
+          page,
+          limit,
+          total: totalSponsors,
+          totalPages:
+            Math.ceil(
+              totalSponsors /
+                limit
+            ),
+        },
+      });
+    }
+
+    // ============================================================
+    // ADMIN/PUBLIC FLOW
+    // ============================================================
+
+    const eventFilters: string[] =
+      [];
+
+    if (
+      requestedEventIds.length
+    ) {
+      eventFilters.push(`
+        e.id IN (${requestedEventIds.join(",")})
+      `);
+    }
+
+ if (search) {
+  const escapedSearch =
+    escapeSql(search);
+
+  eventFilters.push(`
+    (
+      LOWER(e.name)
+      LIKE LOWER('%${escapedSearch}%')
+
+      OR
+
+      LOWER(COALESCE(e.location, ''))
+      LIKE LOWER('%${escapedSearch}%')
+    )
+  `);
 }
 
-    /**
-     * ============================================================
-     * ADMIN/PUBLIC FLOW: Events with Nested Sponsors
-     * ============================================================
-     */
-
-    const eventFilters: string[] = [];
-
-    if (requestedEventIds.length) {
-      eventFilters.push(`e.id IN (${requestedEventIds.join(", ")})`);
-    }
-
-    // Admin search → sponsor name OR sponsor tier OR event name, and also
-    // keep events that have no sponsors at all (so admins can find empty
-    // events while searching).
-    if (search) {
-      const escapedSearch = search.replace(/'/g, "''");
-      eventFilters.push(`(
-        LOWER(e.name) LIKE LOWER('%${escapedSearch}%')
-        OR LOWER(COALESCE(e.location, '')) LIKE LOWER('%${escapedSearch}%')
-        OR EXISTS (
-          SELECT 1 FROM "${schema}"."sponsors" s
-          WHERE s.event_id = e.id
-            AND (
-              LOWER(COALESCE(s.name, '')) LIKE LOWER('%${escapedSearch}%')
-              OR LOWER(COALESCE(s.tier, '')) LIKE LOWER('%${escapedSearch}%')
-            )
-        )
-        OR NOT EXISTS (
-          SELECT 1 FROM "${schema}"."sponsors" s WHERE s.event_id = e.id
-        )
-      )`);
-    }
-
     if (status) {
-      eventFilters.push(`e.status = '${status}'`);
-    } else if (!includePast) {
-      eventFilters.push(`e.status IN ('Active', 'Upcoming')`);
+      eventFilters.push(`
+        e.status = '${escapeSql(status)}'
+      `);
+    } else if (
+      !includePast
+    ) {
+      eventFilters.push(`
+        e.status IN ('Active', 'Upcoming')
+      `);
     }
 
-    if (startDate && endDate) {
-      const escapedStart = startDate.replace(/'/g, "''");
-      const escapedEnd = endDate.replace(/'/g, "''");
-      eventFilters.push(
-        `(e.start_date BETWEEN '${escapedStart}' AND '${escapedEnd}' OR e.end_date BETWEEN '${escapedStart}' AND '${escapedEnd}')`,
-      );
+    if (
+      startDate &&
+      endDate
+    ) {
+      eventFilters.push(`
+        (
+          e.start_date BETWEEN '${escapeSql(startDate)}'
+          AND '${escapeSql(endDate)}'
+
+          OR
+
+          e.end_date BETWEEN '${escapeSql(startDate)}'
+          AND '${escapeSql(endDate)}'
+        )
+      `);
     }
 
-    const whereClause = eventFilters.length
-      ? `WHERE ${eventFilters.join(" AND ")}`
-      : "";
+    const whereClause =
+      eventFilters.length
+        ? `WHERE ${eventFilters.join(
+            " AND "
+          )}`
+        : "";
 
-    // Paginate at the SQL level: first restrict to the page of events,
-    // then join user_events and sponsors only for that page. Without the
-    // inner CTE we'd ship the whole events x sponsors x user_events
-    // product across the wire on every page change.
-    const dataSQL = `
-      WITH page_events AS (
-        SELECT e.*
-        FROM "${schema}"."${table}" e
-        ${whereClause}
-        ORDER BY CAST(e.id AS INTEGER) DESC
-        LIMIT ${limit} OFFSET ${offset}
-      )
+    // ============================================================
+    // EVENTS QUERY ONLY
+    // ============================================================
+
+    const eventsSQL = `
       SELECT
-        pe.*,
-        ue.user_id,
-        ue.subscribed_at,
-        s.id as sponsor_id,
-        s.name as sponsor_name,
-        s.logo_url,
-        s.tier,
-        s.website_url,
-        s.changed as sponsor_changed,
-        s.created_at as sponsor_created_at,
-        s.updated_at as sponsor_updated_at
-      FROM page_events pe
-      LEFT JOIN "${schema}"."user_events" ue
-        ON pe.id = ue.event_id
-      LEFT JOIN "${schema}"."sponsors" s
-        ON pe.id = s.event_id
-      ORDER BY CAST(pe.id AS INTEGER) DESC
+        e.id,
+        e.name,
+        e.description,
+        e.start_date,
+        e.end_date,
+        e.location,
+        e.sponsors_portal_link,
+        e.isFree,
+        e.status,
+        e.created_at
+
+      FROM "${schema}"."${table}" e
+
+      ${whereClause}
+
+      ORDER BY CAST(e.id AS INTEGER) DESC
+
+      LIMIT ${limit}
+      OFFSET ${offset}
     `;
 
     const countSQL = `
@@ -505,111 +699,299 @@ export async function GET(request: NextRequest) {
       ${whereClause}
     `;
 
-    const [result, totalResult] = await Promise.all([
-      kaman.kdl.executeSQL(dataSQL, lakeName),
-      kaman.kdl.executeSQL(countSQL, lakeName),
+    const [
+      eventsResult,
+      totalResult,
+    ] = await Promise.all([
+      kaman.kdl.executeSQL(
+        eventsSQL,
+        lakeName
+      ),
+
+      kaman.kdl.executeSQL(
+        countSQL,
+        lakeName
+      ),
     ]);
 
-    const total = Number((totalResult?.data?.[0] as any)?.total || 0);
+    const total = Number(
+      (
+        totalResult?.data?.[0] as any
+      )?.total || 0
+    );
 
-    const eventsMap = new Map<
-      string,
-      {
-        id: unknown;
-        name: unknown;
-        description: unknown;
-        start_date: unknown;
-        end_date: unknown;
-        location: unknown;
-        sponsors_portal_link: unknown;
-        isFree: unknown;
-        status: unknown;
-        created_at: unknown;
-        user_id: unknown;
-        subscribed_at: unknown;
-        sponsors: Array<{
-          id: unknown;
-          name: unknown;
-          logo_url: unknown;
-          tier: unknown;
-          website_url: unknown;
-          changed: unknown;
-          created_at: unknown;
-          updated_at: unknown;
-        }>;
+    const events =
+      (
+        eventsResult?.data ||
+        []
+      ) as any[];
+
+    if (
+      events.length === 0
+    ) {
+      return NextResponse.json({
+        data: [],
+        pagination: {
+          page,
+          limit,
+          total,
+          totalPages:
+            Math.ceil(
+              total / limit
+            ),
+        },
+        meta: {
+          userId,
+          effectiveRole,
+        },
+      });
+    }
+
+    // ============================================================
+    // EVENT IDS
+    // ============================================================
+
+    const eventIds =
+      events.map(
+        (e) => e.id
+      );
+
+    // ============================================================
+    // FETCH USER EVENTS
+    // ============================================================
+
+    const userEventsSQL = `
+      SELECT
+        event_id,
+        user_id,
+        subscribed_at
+      FROM "${schema}"."user_events"
+      WHERE event_id IN (${eventIds.join(",")})
+    `;
+
+    // ============================================================
+    // FETCH SPONSORS
+    // ============================================================
+
+    const sponsorsSQL = `
+      SELECT
+        s.id AS sponsor_id,
+        s.event_id,
+        s.name AS sponsor_name,
+        s.logo_url,
+        s.tier,
+        s.website_url,
+        s.changed AS sponsor_changed,
+        s.created_at AS sponsor_created_at,
+        s.updated_at AS sponsor_updated_at
+
+      FROM "${schema}"."sponsors" s
+
+      WHERE s.event_id IN (${eventIds.join(",")})
+    `;
+
+    const [
+      userEventsResult,
+      sponsorsResult,
+    ] = await Promise.all([
+      kaman.kdl.executeSQL(
+        userEventsSQL,
+        lakeName
+      ),
+
+      kaman.kdl.executeSQL(
+        sponsorsSQL,
+        lakeName
+      ),
+    ]);
+
+    const userEvents =
+      (
+        userEventsResult?.data ||
+        []
+      ) as any[];
+
+    const sponsors =
+      (
+        sponsorsResult?.data ||
+        []
+      ) as any[];
+
+    // ============================================================
+    // GROUP USER EVENTS
+    // ============================================================
+
+    const userEventsMap =
+      new Map<
+        string,
+        any
+      >();
+
+    userEvents.forEach(
+      (row) => {
+        userEventsMap.set(
+          String(
+            row.event_id
+          ),
+          {
+            user_id:
+              row.user_id,
+            subscribed_at:
+              row.subscribed_at,
+          }
+        );
       }
-    >();
+    );
 
-    ((result?.data || []) as unknown[]).forEach((row) => {
-      const rowData = row as Record<string, unknown>;
-      const eventId = String(rowData.id);
+    // ============================================================
+    // GROUP SPONSORS
+    // ============================================================
 
-      if (!eventsMap.has(eventId)) {
-        eventsMap.set(eventId, {
-          id: rowData.id,
-          name: rowData.name,
-          description: rowData.description,
-          start_date: rowData.start_date,
-          end_date: rowData.end_date,
-          location: rowData.location,
-          sponsors_portal_link: rowData.sponsors_portal_link,
-          isFree: rowData.isFree,
-          status: rowData.status,
-          created_at: rowData.created_at,
-          user_id: rowData.user_id,
-          subscribed_at: rowData.subscribed_at,
-          sponsors: [],
-        });
-      }
+    const sponsorsMap =
+      new Map<
+        string,
+        any[]
+      >();
 
-      if (rowData.sponsor_id) {
-        const event = eventsMap.get(eventId);
-        if (event) {
-          event.sponsors.push({
-            id: rowData.sponsor_id,
-            name: rowData.sponsor_name,
-            logo_url: rowData.logo_url,
-            tier: rowData.tier,
-            website_url: rowData.website_url,
-            changed: rowData.sponsor_changed,
-            created_at: rowData.sponsor_created_at,
-            updated_at: rowData.sponsor_updated_at,
-          });
+    sponsors.forEach(
+      (sponsor) => {
+        const eventId =
+          String(
+            sponsor.event_id
+          );
+
+        if (
+          !sponsorsMap.has(
+            eventId
+          )
+        ) {
+          sponsorsMap.set(
+            eventId,
+            []
+          );
         }
-      }
-    });
 
-    const paginatedEvents = Array.from(eventsMap.values());
+        sponsorsMap
+          .get(eventId)!
+          .push({
+            id: sponsor.sponsor_id,
+            name:
+              sponsor.sponsor_name,
+            logo_url:
+              sponsor.logo_url,
+            tier:
+              sponsor.tier,
+            website_url:
+              sponsor.website_url,
+            changed:
+              sponsor.sponsor_changed,
+            created_at:
+              sponsor.sponsor_created_at,
+            updated_at:
+              sponsor.sponsor_updated_at,
+          });
+      }
+    );
+
+    // ============================================================
+    // FINAL RESPONSE (SAME STRUCTURE)
+    // ============================================================
+
+    const paginatedEvents =
+      events.map((event) => {
+        const eventId =
+          String(event.id);
+
+        const userEvent =
+          userEventsMap.get(
+            eventId
+          );
+
+        return {
+          id: event.id,
+
+          name: event.name,
+
+          description:
+            event.description,
+
+          start_date:
+            event.start_date,
+
+          end_date:
+            event.end_date,
+
+          location:
+            event.location,
+
+          sponsors_portal_link:
+            event.sponsors_portal_link,
+
+          isFree:
+            event.isFree,
+
+          status:
+            event.status,
+
+          created_at:
+            event.created_at,
+
+          user_id:
+            userEvent
+              ?.user_id,
+
+          subscribed_at:
+            userEvent?.subscribed_at,
+
+          sponsors:
+            sponsorsMap.get(
+              eventId
+            ) || [],
+        };
+      });
 
     return NextResponse.json({
       data: paginatedEvents,
+
       pagination: {
         page,
         limit,
         total,
-        totalPages: Math.ceil(total / limit),
+        totalPages:
+          Math.ceil(
+            total / limit
+          ),
       },
+
       meta: {
         userId,
         effectiveRole,
       },
     });
   } catch (error: any) {
-    console.error("\n================ GET EVENTS ERROR ================");
+    console.error(
+      "\n================ GET EVENTS ERROR ================"
+    );
 
     console.error(error);
 
     return NextResponse.json(
       {
         error:
-          error?.status === 401
+          error?.status ===
+          401
             ? "Authentication required"
             : "Failed to retrieve events",
-        details: error?.message || "Unknown error",
+
+        details:
+          error?.message ||
+          "Unknown error",
       },
       {
-        status: error?.status || 500,
-      },
+        status:
+          error?.status ||
+          500,
+      }
     );
   }
 }

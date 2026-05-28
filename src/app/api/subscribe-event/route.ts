@@ -215,9 +215,8 @@ export async function GET(request: NextRequest) {
 
     const offset = (page - 1) * limit;
 
-    const location =
-      searchParams.get("location");
-
+    const searchQuery =
+      searchParams.get("searchQuery");
     const status =
       searchParams.get("status");
 
@@ -292,10 +291,14 @@ export async function GET(request: NextRequest) {
 
     const filters: string[] = [];
 
-    if (location) {
+    if (searchQuery) {
+      const safeSearch = searchQuery.replace(/'/g, "''");
       filters.push(`
-        LOWER(e.location)
-        LIKE LOWER('%${location.replace(/'/g, "''")}%')
+        (
+          LOWER(e.location) LIKE LOWER('%${safeSearch}%')
+          OR
+          LOWER(e.name) LIKE LOWER('%${safeSearch}%')
+        )
       `);
     }
 
@@ -412,7 +415,7 @@ export async function GET(request: NextRequest) {
         totalPages: Math.ceil(total / limit),
       },
       filters: {
-        location,
+        searchQuery,
         status,
         startDate,
         endDate,

@@ -59,7 +59,7 @@ export default function SubscribePage() {
       query.set("page", String(pageNo));
       query.set("limit", String(pageSize));
 
-      if (search.trim()) query.set("location", search.trim());
+      if (search.trim()) query.set("searchQuery", search.trim());
       if (status) query.set("status", status);
       if (fromDate) query.set("start_date", fromDate.toISOString().slice(0, 10));
       if (toDate) query.set("end_date", toDate.toISOString().slice(0, 10));

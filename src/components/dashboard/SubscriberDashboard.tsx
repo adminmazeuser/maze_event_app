@@ -52,7 +52,7 @@ console.log(stats,"==========>>>>");
           (id: any) => String(id),
         );
         const eventsMap = new Map<string, { name?: string }>(
-          (stats.events || []).map((e: any) => [String(e.id), e]),
+          (stats.trackedEvents || []).map((e: any) => [String(e.id), e]),
         );
 
         const seen = new Set<string>();
@@ -118,10 +118,10 @@ console.log(stats,"==========>>>>");
         if (
           Array.isArray(trackedIdsFromStats) &&
           trackedIdsFromStats.length > 0 &&
-          Array.isArray(stats?.events)
+          Array.isArray(stats?.trackedEvents)
         ) {
           const eventsMap = new Map<string, string>(
-            (stats.events || []).map((e: any) => [String(e.id), String(e?.name || "")]),
+            (stats.trackedEvents || []).map((e: any) => [String(e.id), String(e?.name || "")]),
           );
           trackedNames = trackedIdsFromStats.map(
             (id) => eventsMap.get(id) || `Event ${id}`,
@@ -162,8 +162,8 @@ console.log(stats,"==========>>>>");
   const sponsorsVisible = sponsorsVisibleCount ?? 0;
   const recentChanges = recentChangesCount ?? 0;
   const trackedIdsFromStats: string[] = (stats?.trackedEventIds || []).map((id: any) => String(id));
-  const activeTrackedCount = Array.isArray(stats?.events)
-    ? stats.events.filter(
+  const activeTrackedCount = Array.isArray(stats?.trackedEvents)
+    ? stats.trackedEvents.filter(
         (e: any) => trackedIdsFromStats.includes(String(e.id)) && String(e.status || "").toLowerCase() === "active",
       ).length
     : 0;
@@ -212,7 +212,7 @@ console.log(stats,"==========>>>>");
               <div>
                 <p className="text-xs text-muted-foreground">Events Tracked</p>
                 <div className="text-lg font-semibold mt-2">
-                  {eventsTracked}
+                  {stats?.trackedEventsCount}
                 </div>
                 <p className="text-xs text-muted-foreground mt-1">
                   {activeTrackedCount} currently active
@@ -285,8 +285,8 @@ console.log(stats,"==========>>>>");
               const trackedIds: string[] = (stats?.trackedEventIds || []).map(
                 (id: any) => String(id),
               );
-              const eventsList: any[] = Array.isArray(stats?.events)
-                ? stats.events
+              const eventsList: any[] = Array.isArray(stats?.trackedEvents)
+                ? stats.trackedEvents
                 : [];
 
               // map sponsors by event id

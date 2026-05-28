@@ -353,7 +353,7 @@ export function SubscriberEventsView() {
                         </div>
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground">
-                        {sponsor.event.name}
+                        {sponsor?.event?.name}
                       </TableCell>
                       <TableCell className="text-sm">
                         {tierConfig ? (
