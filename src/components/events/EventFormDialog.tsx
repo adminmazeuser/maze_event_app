@@ -120,6 +120,11 @@ export function EventFormDialog({
       return;
     }
 
+    if (form.endDate < form.startDate) {
+      toast.error("End Date cannot be earlier than Start Date");
+      return;
+    }
+
     setSaving(true);
     try {
       await onSave(form);
@@ -168,10 +173,16 @@ export function EventFormDialog({
                   onChange={(e) => {
                     const startDate = e.target.value;
                     setForm((prev) => {
-                      const derived = getDerivedStatus(startDate, prev.endDate);
+                      // Clear End Date if it now falls before the new Start Date
+                      const endDate =
+                        prev.endDate && prev.endDate < startDate
+                          ? ""
+                          : prev.endDate;
+                      const derived = getDerivedStatus(startDate, endDate);
                       return {
                         ...prev,
                         startDate,
+                        endDate,
                         status: derived ?? prev.status,
                       };
                     });
@@ -183,8 +194,13 @@ export function EventFormDialog({
                 <Input
                   type="date"
                   value={form.endDate}
+                  min={form.startDate || undefined}
                   onChange={(e) => {
                     const endDate = e.target.value;
+                    // Reject any value earlier than the Start Date
+                    if (endDate && form.startDate && endDate < form.startDate) {
+                      return;
+                    }
                     setForm((prev) => {
                       const derived = getDerivedStatus(prev.startDate, endDate);
                       return {
