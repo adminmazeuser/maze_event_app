@@ -114,7 +114,9 @@ export function SubscriberEventsView() {
   const sponsors: Sponsor[] = data?.data ?? [];
   const totalItems = data?.pagination?.total ?? 0;
   const totalPages = data?.pagination?.totalPages ?? 0;
-  const loading = isLoading;
+  // Show the loader on the first load AND on any refetch (page/filter/search change),
+  // since placeholderData keeps isLoading false while a new page is being fetched.
+  const loading = isLoading || isFetching;
 
   return (
     <div className="flex flex-col h-[calc(100vh-64px)] p-6 space-y-5 overflow-hidden">
@@ -413,11 +415,6 @@ export function SubscriberEventsView() {
                   ))}
                 </SelectContent>
               </Select>
-              {isFetching && !loading && (
-                <span className="text-xs text-muted-foreground">
-                  Updating…
-                </span>
-              )}
             </div>
             <div className="flex-1 min-w-[200px]">
               <EventPagination

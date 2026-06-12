@@ -125,7 +125,11 @@ export function SubscriberSponsorsView() {
     return query.toString();
   }, [page, pageSize, selectedSponsors, debouncedSearch]);
 
-  const { data: subscriberData, isLoading: loading } = useQuery({
+  const {
+    data: subscriberData,
+    isLoading,
+    isFetching,
+  } = useQuery({
     queryKey: ["subscriber-sponsors", subscriberQueryString],
     queryFn: async () => {
       const res = await fetchWithAuth(
@@ -137,6 +141,10 @@ export function SubscriberSponsorsView() {
     },
     placeholderData: (prev) => prev,
   });
+
+  // Show the loader on the first load AND on any refetch (page/filter/search change),
+  // since placeholderData keeps isLoading false while a new page is being fetched.
+  const loading = isLoading || isFetching;
 
   const sponsors: Sponsor[] = subscriberData?.sponsors || [];
   const pagination = {
@@ -278,7 +286,7 @@ export function SubscriberSponsorsView() {
       {/* Fixed header */}
       <div className="flex-none px-6 pt-6 pb-4 border-b bg-background">
         <SponsorsPageHeader
-          title="Sponsors Profiles"
+          title="Sponsors Profiles 2" 
           description="View detailed profiles for sponsors across your accessible events."
           view={view}
           onViewChange={setView}
