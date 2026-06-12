@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { Providers } from "@/components/providers";
-import { ScaleNormalizer } from "@/components/ScaleNormalizer";
 
 export const metadata: Metadata = {
   title: "Maze Events",
@@ -16,7 +15,6 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body className="antialiased font-sans">
-        <ScaleNormalizer />
         <Providers>{children}</Providers>
       </body>
     </html>
