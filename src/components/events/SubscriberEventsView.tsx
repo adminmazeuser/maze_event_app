@@ -119,7 +119,7 @@ export function SubscriberEventsView() {
   const loading = isLoading || isFetching;
 
   return (
-    <div className="flex flex-col h-[calc(100vh-64px)] p-6 space-y-5 overflow-hidden">
+    <div className="flex flex-col h-[calc(100dvh-64px)] p-6 space-y-5 overflow-y-auto">
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div>

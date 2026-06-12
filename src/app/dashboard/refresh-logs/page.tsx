@@ -382,7 +382,7 @@ export default function RefreshLogsPage() {
   const paginatedLogs = filteredLogs.slice(historyStart, historyStart + historyPageSize);
 
   return (
-    <div className="flex h-[calc(100vh-64px)] flex-col gap-6 overflow-hidden p-6">
+    <div className="flex h-[calc(100dvh-64px)] flex-col gap-6 overflow-y-auto p-6">
       {/* Header */}
       <div className="flex flex-none items-center justify-between">
         <div className="space-y-2">

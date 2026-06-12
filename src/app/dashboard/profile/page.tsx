@@ -212,7 +212,7 @@ export default function ProfilePage() {
   const roleLabel = roleNames.length > 1 ? "Roles" : "Role";
 
   return (
-    <div className="flex h-[calc(100vh-64px)] flex-col bg-background overflow-hidden">
+    <div className="flex h-[calc(100dvh-64px)] flex-col bg-background overflow-y-auto">
       {/* Fixed page heading */}
       <div className="flex-none bg-background">
         <div className="max-w-6xl mx-auto px-4 py-4">

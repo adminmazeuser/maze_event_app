@@ -282,7 +282,7 @@ export function SubscriberSponsorsView() {
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-64px)] overflow-hidden">
+    <div className="flex flex-col h-[calc(100dvh-64px)] overflow-y-auto">
       {/* Fixed header */}
       <div className="flex-none px-6 pt-6 pb-4 border-b bg-background">
         <SponsorsPageHeader

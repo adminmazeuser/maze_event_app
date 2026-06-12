@@ -421,7 +421,8 @@ export function AdminEventsView() {
   const totalPages = Math.ceil(pagination.total / pageSize);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-64px)] bg-background p-6 gap-6 overflow-hidden">
+    // <div className="flex flex-col h-[calc(100vh-64px)] bg-background p-6 gap-6 overflow-hidden">
+    <div className="flex h-[calc(100dvh-64px)] flex-col gap-6 overflow-y-auto p-6">
       {/* Header Section */}
       <div className="flex-none flex items-start justify-between">
         <EventsHeader

@@ -80,7 +80,7 @@ export default function SubscribersPage() {
   ).length;
 
   return (
-    <div className="flex h-[calc(100vh-80px)] flex-col gap-8 overflow-hidden p-6">
+    <div className="flex h-[calc(100dvh-80px)] flex-col gap-8 overflow-y-auto p-6">
       {/* Header */}
       <div className="space-y-2">
         <h1 className="text-3xl font-bold tracking-tight">Subscribers</h1>

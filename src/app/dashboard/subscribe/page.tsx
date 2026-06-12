@@ -196,7 +196,7 @@ export default function SubscribePage() {
     newlySelectedCount > 0 || newlyUnselectedCount > 0;
 
   return (
-    <div className="flex h-[calc(100vh-80px)] flex-col overflow-hidden">
+    <div className="flex h-[calc(100dvh-80px)] flex-col overflow-y-auto">
       <div className="sticky top-0 z-30 border-b border-slate-200 bg-background/90 backdrop-blur">
         <div className="px-6 py-6 space-y-6">
           <div>
