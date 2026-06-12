@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
@@ -43,6 +43,8 @@ export default function SubscribePage() {
   const [toDate, setToDate] = useState<Date | null>(null);
   const [showFromCalendar, setShowFromCalendar] = useState(false);
   const [showToCalendar, setShowToCalendar] = useState(false);
+  const fromCalendarRef = useRef<HTMLDivElement>(null);
+  const toCalendarRef = useRef<HTMLDivElement>(null);
   const[totalPages,setTotalPages] = useState(0);
 
   // View & pagination
@@ -115,6 +117,27 @@ export default function SubscribePage() {
     });
   };
 
+  // Close calendars when clicking outside of them
+  useEffect(() => {
+    if (!showFromCalendar && !showToCalendar) return;
+
+    const handleClickOutside = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        fromCalendarRef.current &&
+        !fromCalendarRef.current.contains(target)
+      ) {
+        setShowFromCalendar(false);
+      }
+      if (toCalendarRef.current && !toCalendarRef.current.contains(target)) {
+        setShowToCalendar(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, [showFromCalendar, showToCalendar]);
+
   const filteredEvents = useMemo(() => events, [events]);
 
   // Reset to page 1 when filters change
@@ -174,7 +197,7 @@ export default function SubscribePage() {
 
   return (
     <div className="flex h-[calc(100vh-80px)] flex-col overflow-hidden">
-      <div className="sticky top-0 z-20 border-b border-slate-200 bg-background/90 backdrop-blur">
+      <div className="sticky top-0 z-30 border-b border-slate-200 bg-background/90 backdrop-blur">
         <div className="px-6 py-6 space-y-6">
           <div>
             <h1 className="text-2xl font-bold text-foreground">
@@ -219,7 +242,7 @@ export default function SubscribePage() {
                 ))}
               </select>
 
-              <div className="relative">
+              <div className="relative" ref={fromCalendarRef}>
                 <Button
                   type="button"
                   variant="outline"
@@ -238,7 +261,7 @@ export default function SubscribePage() {
                     : "From Date"}
                 </Button>
                 {showFromCalendar && (
-                  <div className="absolute right-0 z-20 mt-2 rounded-md border bg-white shadow-lg">
+                  <div className="absolute right-0 z-50 mt-2 rounded-md border bg-white shadow-lg">
                     <Calendar
                       mode="single"
                       selected={fromDate ?? undefined}
@@ -251,7 +274,7 @@ export default function SubscribePage() {
                 )}
               </div>
 
-              <div className="relative">
+              <div className="relative" ref={toCalendarRef}>
                 <Button
                   type="button"
                   variant="outline"
@@ -270,7 +293,7 @@ export default function SubscribePage() {
                     : "To Date"}
                 </Button>
                 {showToCalendar && (
-                  <div className="absolute right-0 z-20 mt-2 rounded-md border bg-white shadow-lg">
+                  <div className="absolute right-0 z-50 mt-2 rounded-md border bg-white shadow-lg">
                     <Calendar
                       mode="single"
                       selected={toDate ?? undefined}
