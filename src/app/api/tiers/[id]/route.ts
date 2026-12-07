@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { deleteFromKDL, executeSQL, updateInKDL } from "@/lib/kdl";
+import { pgDelete, pgExecuteSQL, pgUpdate } from "@/lib/db";
+
 import { getToken } from "@/lib/auth";
 
 const SCHEMA = "main";
@@ -30,7 +31,7 @@ export async function PUT(
     }
 
     // Verify tier exists
-    const existing = await executeSQL<{ id: number }>(
+    const existing = await pgExecuteSQL<{ id: number }>(
       token,
       `SELECT id FROM "${SCHEMA}"."${TABLE}" WHERE id = ${numId} LIMIT 1`,
     );
@@ -48,9 +49,9 @@ export async function PUT(
       updates.monetary_value = Number(monetary_value);
     }
 
-    await updateInKDL(token, TABLE, updates, `id = ${numId}`, SCHEMA);
+    await pgUpdate(token, TABLE, updates, `id = ${numId}`, SCHEMA);
 
-    const updated = await executeSQL(
+    const updated = await pgExecuteSQL(
       token,
       `SELECT id, tier_name, monetary_value, created_at, updated_at FROM "${SCHEMA}"."${TABLE}" WHERE id = ${numId} LIMIT 1`,
     );
@@ -80,7 +81,7 @@ export async function DELETE(
     }
 
     // Verify tier exists
-    const existing = await executeSQL<{ id: number }>(
+    const existing = await pgExecuteSQL<{ id: number }>(
       token,
       `SELECT id FROM "${SCHEMA}"."${TABLE}" WHERE id = ${numId} LIMIT 1`,
     );
@@ -89,10 +90,10 @@ export async function DELETE(
     }
 
     // Delete dependent mapping_tier_name mappings first
-    await deleteFromKDL(token, "mapping_tier_name", `tier_id = ${numId}`, SCHEMA);
+    await pgDelete(token, "mapping_tier_name", `tier_id = ${numId}`, SCHEMA);
 
     // Delete the tier
-    await deleteFromKDL(token, TABLE, `id = ${numId}`, SCHEMA);
+    await pgDelete(token, TABLE, `id = ${numId}`, SCHEMA);
 
     return NextResponse.json({ success: true });
   } catch (error) {

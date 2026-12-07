@@ -326,13 +326,15 @@ export function SubscriberEventsView() {
                   </TableCell>
                 </TableRow>
               ) : (
-                sponsors.map((sponsor) => {
+                sponsors.map((sponsor, index) => {
                   const tierConfig = sponsor.tier
                     ? getTierConfig(sponsor.tier)
                     : null;
                   return (
                     <TableRow
-                      key={sponsor.id}
+                      // Events without sponsors come back with an empty id,
+                      // so fall back to the row position for those.
+                      key={sponsor.id ? `sponsor-${sponsor.id}` : `no-sponsor-${index}`}
                       className="hover:bg-muted/20 transition-colors"
                     >
                       <TableCell className="font-medium text-sm">

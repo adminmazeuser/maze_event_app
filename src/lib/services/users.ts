@@ -45,7 +45,7 @@ async function transformUserToSubscriber(user: KamanUser): Promise<Subscriber> {
 const token:any = await getToken();
   // Determine plan based on role
   let plan: "Free" | "Pro" | "Enterprise" = "Free";
-  const isAdmin = user.roles?.some((r) => r.name.toLowerCase().includes("admin") || r.name.toLowerCase().includes("client administrator"));
+  const isAdmin = user.roles?.some((r) => r.name.toLowerCase().includes("admin") || r.name.toLowerCase().includes("client_administrator"));
   const isSubscriber = user.roles?.some((r) => r.name.toLowerCase().includes("subscriber"));
   
   if (isAdmin) {
@@ -107,7 +107,7 @@ export async function fetchUsers(
 ): Promise<Subscriber[]> {
   try {
     const response = await axios.get(
-      "https://kaman.ai/api/auth/auth/users",
+      "https://app32.kaman.ai/api/auth/auth/users",
       {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -160,7 +160,7 @@ export async function fetchUsers(
 
       // Exclude client administrators
       const isClientAdmin = roleNames.some((role) =>
-        role.includes("client administrator")
+        role.includes("client_administrator")
       );
 
       return isSubscriber && !isClientAdmin;
@@ -190,7 +190,7 @@ export async function fetchUsers(
 export async function searchUsers(token: string, query: string): Promise<Subscriber[]> {
   try {
     const response = await axios.get(
-      "https://kaman.ai/api/auth/auth/users",
+      "https://app32.kaman.ai/api/auth/auth/users",
       {
         params: {
           search: query,

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getToken } from '@/lib/auth';
 import { isMockMode } from '@/lib/kaman';
-import { initializeKDLTables, getKDLConfig } from '@/lib/kdl';
+import { getKDLConfig, TABLES } from '@/lib/kdl';
+import { pgInitializeTables } from '@/lib/db';
 import { log } from 'console';
 import { getKamanClient } from "@/lib/kaman";
 
@@ -34,7 +35,7 @@ log("=============== in it token================");
     console.log('[Init] Initializing ShipGPT...');
 
     // Initialize KDL tables
-    const kdlResult = await initializeKDLTables(token);
+    const kdlResult = await pgInitializeTables(token, TABLES);
     log("===============KDL initialization result================");
     log( kdlResult);
     log("===============KDL initialization result================");

@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { pgDb, sqlText } from "@/lib/db";
 import { getKamanClient } from "@/lib/kaman";
 import { TABLES } from "@/lib/kdl";
-import { getToken, getUserDataFromCookie } from "@/lib/auth";
+import { getCachedKamanUser, getToken, getUserDataFromCookie } from "@/lib/auth";
 import { decodeJWT } from "@/util";
 
 const EVENTS_TABLE = TABLES.find((t) => t.table_name === "events");
@@ -95,8 +96,9 @@ export async function GET(request: NextRequest) {
      * ============================================================
      */
 
-    const kamanUser =
-      (await kaman.users.getCurrentUser()) as any;
+    // Read the user from the token: the SDK's users.getCurrentUser() calls
+    // /api/auth/auth/userinfo, which no longer exists on Kaman.
+    const kamanUser = (await getCachedKamanUser(token)) as any;
 
     const userId =
       kamanUser?.id;
@@ -146,7 +148,7 @@ export async function GET(request: NextRequest) {
      */
 
     const filters: string[] = [
-      `ue.user_id = ${userId}`,
+      `ue.user_id = ${sqlText(userId)}`,
     ];
 
     /**
@@ -273,7 +275,7 @@ INNER JOIN "main"."user_events" ue
      */
 
     const result =
-      await kaman.kdl.executeSQL(
+      await pgDb.executeSQL(
         sponsorsSQL,
         lakeName,
       );
@@ -499,7 +501,7 @@ INNER JOIN "main"."user_events" ue
 //      */
 
 //     const filters: string[] = [
-//       `ue.user_id = ${userId}`,
+//       `ue.user_id = ${sqlText(userId)}`,
 //     ];
 
 //     /**
@@ -595,7 +597,7 @@ INNER JOIN "main"."user_events" ue
 //      */
 
 //     const result =
-//       await kaman.kdl.executeSQL(
+//       await pgDb.executeSQL(
 //         sponsorsSQL,
 //         lakeName,
 //       );

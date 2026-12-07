@@ -58,9 +58,9 @@ interface UserData {
 // Helper to check if user is admin
 function isAdminUser(user: UserData | null): boolean {
   if (!user) return false;
-  const roleNames = user.roles?.map((r) => r.name.toLowerCase()) || [];
+  const roleNames = (user.roles || []).map((r: any) => String((typeof r === "string" ? r : r?.name) ?? "").toLowerCase());
   return (
-    roleNames.includes("admin") || roleNames.includes("client administrator")
+    roleNames.includes("admin") || roleNames.includes("client_administrator") || roleNames.includes("client administrator")
   );
 }
 

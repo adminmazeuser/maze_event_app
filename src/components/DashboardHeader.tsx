@@ -29,9 +29,13 @@ interface DashboardHeaderProps {
   onSignOut: () => void;
 }
 
+// Role names arrive as "Client Administrator" (login) or "client_administrator"
+// (raw token role), so compare case-insensitively with "_" treated as a space.
+const ADMIN_ROLES = ["admin", "client administrator"];
+
 function getDisplayRole(roles: HeaderUserRole[]): string {
-  const isAdmin = roles.some(
-    (r) => r.name === "Client Administrator" || r.name === "Admin",
+  const isAdmin = (roles || []).some((r) =>
+    ADMIN_ROLES.includes(String(r?.name ?? "").toLowerCase().replace(/_/g, " ").trim()),
   );
   return isAdmin ? "Admin" : "Subscriber";
 }

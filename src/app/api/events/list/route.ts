@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { pgDb, sqlText } from "@/lib/db";
 import { getKamanClient } from "@/lib/kaman";
 import { TABLES } from "@/lib/kdl";
 import { getToken, getCachedKamanUser } from "@/lib/auth";
@@ -104,7 +105,7 @@ export async function GET(request: NextRequest) {
       const subscriberEventsSQL = `
         SELECT DISTINCT event_id
         FROM "${schema}"."user_events"
-        WHERE user_id = ${Number(userId)}
+        WHERE user_id = ${sqlText(userId)}
       `;
 
       console.log(
@@ -112,7 +113,7 @@ export async function GET(request: NextRequest) {
         subscriberEventsSQL,
       );
 
-      const subscriberEventsResult = await kaman.kdl.executeSQL(
+      const subscriberEventsResult = await pgDb.executeSQL(
         subscriberEventsSQL,
         lakeName,
       );
@@ -220,8 +221,8 @@ export async function GET(request: NextRequest) {
     console.log("[Events List API] Count SQL:", countSQL);
 
     const [dataResult, countResult] = await Promise.all([
-      kaman.kdl.executeSQL(dataSQL, lakeName),
-      kaman.kdl.executeSQL(countSQL, lakeName),
+      pgDb.executeSQL(dataSQL, lakeName),
+      pgDb.executeSQL(countSQL, lakeName),
     ]);
 
     const total = Number((countResult?.data?.[0] as any)?.total || 0);

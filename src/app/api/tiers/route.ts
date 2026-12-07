@@ -1,13 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  createTable,
-  deleteFromKDL,
-  executeSQL,
-  getLastInsertedRow,
-  insertIntoKDL,
-  TABLES,
-  tableExists,
-} from "@/lib/kdl";
+import { pgCreateTable, pgDelete, pgExecuteSQL, pgGetLastInsertedRow, pgInsert, pgTableExists } from "@/lib/db";
+import { TABLES } from "@/lib/kdl";
 import { getToken } from "@/lib/auth";
 
 const SCHEMA = "main";
@@ -16,9 +9,9 @@ const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 const TIER_TABLE_DEF = TABLES.find((t) => t.table_name === TABLE);
 
 async function ensureTable(token: string) {
-  const exists = await tableExists(token, SCHEMA, TABLE);
+  const exists = await pgTableExists(token, SCHEMA, TABLE);
   if (!exists && TIER_TABLE_DEF) {
-    await createTable(token, TIER_TABLE_DEF);
+    await pgCreateTable(token, TIER_TABLE_DEF);
   }
 }
 
@@ -35,7 +28,7 @@ export async function GET() {
     const sql = `SELECT id, tier_name, monetary_value, created_at, updated_at
                  FROM "${SCHEMA}"."${TABLE}"
                  ORDER BY monetary_value DESC`;
-    const result = await executeSQL(token, sql);
+    const result = await pgExecuteSQL(token, sql);
 
     return NextResponse.json({ data: result.data || [] });
   } catch (error) {
@@ -65,7 +58,7 @@ export async function POST(request: NextRequest) {
     await ensureTable(token);
 
     // Check uniqueness
-    const dupCheck = await executeSQL<{ id: number }>(
+    const dupCheck = await pgExecuteSQL<{ id: number }>(
       token,
       `SELECT id FROM "${SCHEMA}"."${TABLE}" WHERE LOWER(tier_name) = LOWER('${tier_name.trim().replace(/'/g, "''")}') LIMIT 1`,
     );
@@ -73,7 +66,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "A tier with that name already exists" }, { status: 400 });
     }
 
-    const lastRow = await getLastInsertedRow(token, KDL_LAKEHOUSE, TABLE, SCHEMA);
+    const lastRow = await pgGetLastInsertedRow(token, KDL_LAKEHOUSE, TABLE, SCHEMA);
     const lastId = Number((lastRow as Record<string, unknown>)?.id || 0);
     const nextId = Number.isFinite(lastId) ? lastId + 1 : 1;
     const now = new Date().toISOString();
@@ -86,7 +79,7 @@ export async function POST(request: NextRequest) {
       updated_at: now,
     };
 
-    await insertIntoKDL(token, TABLE, [newTier], SCHEMA);
+    await pgInsert(token, TABLE, [newTier], SCHEMA);
 
     return NextResponse.json({ data: newTier }, { status: 201 });
   } catch (error) {

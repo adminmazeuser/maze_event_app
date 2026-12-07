@@ -1,14 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { pgCreateTable, pgDb, pgSyncTableSchema, pgGetLastInsertedRow, pgInsert, pgTableExists, pgUpdate } from "@/lib/db";
 import { getKamanClient } from "@/lib/kaman";
-import {
-  createTable,
-  getLastInsertedRow,
-  insertIntoKDL,
-  syncTableSchema,
-  tableExists,
-  updateInKDL,
-  TABLES,
-} from "@/lib/kdl";
+import { TABLES } from "@/lib/kdl";
 import { getToken } from "@/lib/auth";
 
 const MAPPINGS_TABLE = TABLES.find((t) => t.table_name === "sponsor_mappings");
@@ -114,7 +107,7 @@ export async function POST(request: NextRequest) {
 
     console.log("[STEP 4] Checking mapping table exists...");
 
-    const exists = await tableExists(token, schema, table);
+    const exists = await pgTableExists(token, schema, table);
     const tableDef = TABLES.find((t) => t.table_name === table);
 
     console.log("[TABLE EXISTS]", exists);
@@ -123,14 +116,14 @@ export async function POST(request: NextRequest) {
       console.log("[TABLE MISSING] Creating table...");
 
       if (tableDef) {
-        await createTable(token, tableDef);
+        await pgCreateTable(token, tableDef);
         console.log("[TABLE CREATED SUCCESSFULLY]");
       }
     } else if (tableDef) {
       // Table exists — make sure its columns match the current TABLES definition
       // (adds received_sponsor_id / mapped_sponsor_id etc. if missing).
       console.log("[TABLE EXISTS] Syncing schema for new columns...");
-      await syncTableSchema(token, tableDef);
+      await pgSyncTableSchema(token, tableDef);
       console.log("[SCHEMA SYNC COMPLETE]");
     }
 
@@ -162,7 +155,7 @@ export async function POST(request: NextRequest) {
 
     console.log("[SPONSOR QUERY]", sponsorsSQL);
 
-    const sponsorsCheck = await kaman.kdl.executeSQL(
+    const sponsorsCheck = await pgDb.executeSQL(
       sponsorsSQL,
       KDL_LAKEHOUSE,
     );
@@ -208,7 +201,7 @@ export async function POST(request: NextRequest) {
 
     console.log("[STEP 7] Checking duplicate mappings...");
 
-    const exactDup = await kaman.kdl.query({
+    const exactDup = await pgDb.query({
       lakeName: KDL_LAKEHOUSE,
       schemaName: schema,
       tableName: table,
@@ -235,7 +228,7 @@ export async function POST(request: NextRequest) {
 
     console.log("[STEP 8] Generating next mapping ID...");
 
-    const lastRow = await getLastInsertedRow(
+    const lastRow = await pgGetLastInsertedRow(
       token,
       KDL_LAKEHOUSE,
       table,
@@ -284,7 +277,7 @@ export async function POST(request: NextRequest) {
 
     console.log("[STEP 10] Inserting mapping into DB...");
 
-    await insertIntoKDL(token, table, [newMapping]);
+    await pgInsert(token, table, [newMapping]);
 
     console.log("[MAPPING INSERTED SUCCESSFULLY]");
 
@@ -296,7 +289,7 @@ export async function POST(request: NextRequest) {
 
     console.log("[STEP 11] Updating sponsor record...");
 
-    await updateInKDL(
+    await pgUpdate(
       token,
       "sponsors",
       {

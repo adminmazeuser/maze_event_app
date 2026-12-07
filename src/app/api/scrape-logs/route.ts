@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { pgDb } from "@/lib/db";
 import { getKamanClient } from "@/lib/kaman";
 import { getToken } from "@/lib/auth";
 import { TABLES } from "@/lib/kdl";
@@ -25,7 +26,7 @@ export async function GET(request: NextRequest) {
     let data: any[] = [];
     let total = 0;
     try {
-      const result = await kaman.kdl.query({
+      const result = await pgDb.query({
         lakeName: KDL_LAKEHOUSE,
         schemaName: SCRAPE_LOGS_TABLE?.schema_name || "main",
         tableName: SCRAPE_LOGS_TABLE?.table_name || "scrape_logs",
@@ -36,7 +37,7 @@ export async function GET(request: NextRequest) {
       });
       data = result.data || [];
 
-      const totalResult = await kaman.kdl.query({
+      const totalResult = await pgDb.query({
         lakeName: KDL_LAKEHOUSE,
         schemaName: SCRAPE_LOGS_TABLE?.schema_name || "main",
         tableName: SCRAPE_LOGS_TABLE?.table_name || "scrape_logs",

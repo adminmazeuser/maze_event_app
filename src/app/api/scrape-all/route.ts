@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { pgDb } from "@/lib/db";
 import { getToken } from "@/lib/auth";
 import { getKamanClient } from "@/lib/kaman";
 
@@ -30,7 +31,7 @@ export async function POST(request: NextRequest) {
 
     // Fetch all events
     console.log(`[ScrapeAll] Fetching all events...`);
-    const eventsResult = await kaman.kdl.query({
+    const eventsResult = await pgDb.query({
       lakeName: KDL_LAKEHOUSE,
       schemaName: "main",
       tableName: "events",

@@ -1,14 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { pgCreateTable, pgDb, pgDelete, pgGetLastInsertedRow, pgInsert, pgTableExists, pgUpdate, sqlText } from "@/lib/db";
 import { getKamanClient } from "@/lib/kaman";
-import {
-  createTable,
-  getLastInsertedRow,
-  insertIntoKDL,
-  updateInKDL,
-  deleteFromKDL,
-  tableExists,
-  TABLES,
-} from "@/lib/kdl";
+import { TABLES } from "@/lib/kdl";
 import { getToken, getCachedKamanUser, dlog } from "@/lib/auth";
 
 const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
@@ -217,8 +210,8 @@ export async function GET(request: NextRequest) {
         dlog("Admin sponsor SQL:", sponsorSQL);
 
         const [sponsorResult, countResult] = await Promise.all([
-          kaman.kdl.executeSQL(sponsorSQL, KDL_LAKEHOUSE),
-          kaman.kdl.executeSQL(countSQL, KDL_LAKEHOUSE),
+          pgDb.executeSQL(sponsorSQL, KDL_LAKEHOUSE),
+          pgDb.executeSQL(countSQL, KDL_LAKEHOUSE),
         ]);
 
         const sponsorRows = (sponsorResult.data ||
@@ -268,7 +261,7 @@ export async function GET(request: NextRequest) {
               WHERE sm.mapped_sponsor_id IN (${frontierIds})
             `;
             dlog(`Admin BFS depth=${depth} SQL:`, bfsSQL);
-            const bfsResult = await kaman.kdl.executeSQL(bfsSQL, KDL_LAKEHOUSE);
+            const bfsResult = await pgDb.executeSQL(bfsSQL, KDL_LAKEHOUSE);
             const bfsRows = (bfsResult.data ||
               []) as unknown as RawSponsorRow[];
 
@@ -338,7 +331,7 @@ export async function GET(request: NextRequest) {
               WHERE id IN (${eventIdsCsv})
             `;
             dlog("Admin events SQL:", eventsSQL);
-            const eventsResult = await kaman.kdl.executeSQL(
+            const eventsResult = await pgDb.executeSQL(
               eventsSQL,
               KDL_LAKEHOUSE,
             );
@@ -445,7 +438,7 @@ export async function GET(request: NextRequest) {
           WITH user_subscribed_events AS (
             SELECT ue.event_id
             FROM "main"."user_events" ue
-            WHERE ue.user_id = ${user.id}
+            WHERE ue.user_id = ${sqlText(user.id)}
           ),
           relevant_sponsors AS (
             SELECT DISTINCT
@@ -509,8 +502,8 @@ export async function GET(request: NextRequest) {
         `;
 
         const [sponsorResult, countResult] = await Promise.all([
-          kaman.kdl.executeSQL(sponsorSQL, KDL_LAKEHOUSE),
-          kaman.kdl.executeSQL(countSQL, KDL_LAKEHOUSE),
+          pgDb.executeSQL(sponsorSQL, KDL_LAKEHOUSE),
+          pgDb.executeSQL(countSQL, KDL_LAKEHOUSE),
         ]);
         dlog(
           "======================sponsorResult=====================",
@@ -546,7 +539,7 @@ export async function GET(request: NextRequest) {
               ON e.id = ue.event_id
             INNER JOIN "main"."sponsors" s
               ON s.event_id = ue.event_id
-            WHERE ue.user_id = ${user.id}
+            WHERE ue.user_id = ${sqlText(user.id)}
               AND s.id IN (${idList})
 
             UNION ALL
@@ -567,12 +560,12 @@ export async function GET(request: NextRequest) {
               ON alias_s.event_id = ue.event_id
             INNER JOIN "main"."sponsor_mappings" sm
               ON sm.received_sponsor_id = alias_s.id
-            WHERE ue.user_id = ${user.id}
+            WHERE ue.user_id = ${sqlText(user.id)}
               AND sm.mapped_sponsor_id IN (${idList})
           `;
 
           dlog("Subscriber events SQL:", eventsSQL);
-          const eventsResult = await kaman.kdl.executeSQL(
+          const eventsResult = await pgDb.executeSQL(
             eventsSQL,
             KDL_LAKEHOUSE,
           );
@@ -685,17 +678,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const exists = await tableExists(token, "main", "sponsors");
+    const exists = await pgTableExists(token, "main", "sponsors");
 
     if (!exists) {
       const tableDef = TABLES.find((t) => t.table_name === "sponsors");
 
       if (tableDef) {
-        await createTable(token, tableDef);
+        await pgCreateTable(token, tableDef);
       }
     }
 
-    const lastRow = await getLastInsertedRow(
+    const lastRow = await pgGetLastInsertedRow(
       token,
       KDL_LAKEHOUSE,
       "sponsors",
@@ -733,7 +726,7 @@ export async function POST(request: NextRequest) {
       updated_at: now,
     };
 
-    const response = await insertIntoKDL(token, "sponsors", [sponsorData]);
+    const response = await pgInsert(token, "sponsors", [sponsorData]);
     dlog("===============response", response);
 
     return NextResponse.json(sponsorData, { status: 201 });
@@ -778,7 +771,7 @@ export async function PUT(request: NextRequest) {
     // =====================================================
     // ENSURE sponsor_profile TABLE EXISTS
     // =====================================================
-    const profileTableExists = await tableExists(
+    const profileTableExists = await pgTableExists(
       token,
       "main",
       "sponsor_profile",
@@ -788,14 +781,14 @@ export async function PUT(request: NextRequest) {
         (t) => t.table_name === "sponsor_profile",
       );
       if (profileTableDef) {
-        await createTable(token, profileTableDef);
+        await pgCreateTable(token, profileTableDef);
       }
     }
 
     // =====================================================
     // CHECK SPONSOR EXISTS
     // =====================================================
-    const sponsorResult: { data: any[] } = await kaman.kdl.query({
+    const sponsorResult: { data: any[] } = await pgDb.query({
       lakeName: KDL_LAKEHOUSE,
       schemaName: "main",
       tableName: "sponsors",
@@ -815,7 +808,7 @@ export async function PUT(request: NextRequest) {
     // =====================================================
     // CHECK sponsor_profile EXISTS
     // =====================================================
-    const existingProfile = await kaman.kdl.query({
+    const existingProfile = await pgDb.query({
       lakeName: KDL_LAKEHOUSE,
       schemaName: "main",
       tableName: "sponsor_profile",
@@ -831,7 +824,7 @@ export async function PUT(request: NextRequest) {
     // IF PROFILE EXISTS → UPDATE
     // =====================================================
     if (existingProfile.data && existingProfile.data.length > 0) {
-      const success = await updateInKDL(
+      const success = await pgUpdate(
         token as string,
         "sponsor_profile",
         {
@@ -866,7 +859,7 @@ export async function PUT(request: NextRequest) {
     // =====================================================
     // INSERT NEW PROFILE
     // =====================================================
-    const lastRow = await getLastInsertedRow(
+    const lastRow = await pgGetLastInsertedRow(
       token,
       lakehouse,
       "sponsor_profile",
@@ -882,7 +875,7 @@ export async function PUT(request: NextRequest) {
     console.log("==========nextId==============");
     console.log(nextId);
     console.log("==========nextId==============");
-    const insertSuccess = await insertIntoKDL(token, "sponsor_profile", [
+    const insertSuccess = await pgInsert(token, "sponsor_profile", [
       {
         id: nextId,
         sponsor_id: body.id,
@@ -951,7 +944,7 @@ export async function PATCH(request: NextRequest) {
     const kaman = getKamanClient(token);
 
     // Verify sponsor exists
-    const existing = await kaman.kdl.query({
+    const existing = await pgDb.query({
       lakeName: KDL_LAKEHOUSE,
       schemaName: "main",
       tableName: "sponsors",
@@ -962,7 +955,7 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: "Sponsor not found" }, { status: 404 });
     }
 
-    const success = await updateInKDL(
+    const success = await pgUpdate(
       token,
       "sponsors",
       {
@@ -1015,7 +1008,7 @@ export async function DELETE(request: NextRequest) {
 
     const kaman = getKamanClient(token);
 
-    const existing = await kaman.kdl.query({
+    const existing = await pgDb.query({
       lakeName: KDL_LAKEHOUSE,
       schemaName: "main",
       tableName: "sponsors",
@@ -1026,7 +1019,7 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "Sponsor not found" }, { status: 404 });
     }
 
-    const success = await deleteFromKDL(
+    const success = await pgDelete(
       token as string,
       "sponsors",
       `id = ${id}`,

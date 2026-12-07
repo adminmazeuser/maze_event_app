@@ -1,13 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import {
-  createTable,
-  deleteFromKDL,
-  executeSQL,
-  getLastInsertedRow,
-  insertIntoKDL,
-  TABLES,
-  tableExists,
-} from "@/lib/kdl";
+import { pgCreateTable, pgDelete, pgExecuteSQL, pgGetLastInsertedRow, pgInsert, pgTableExists } from "@/lib/db";
+import { TABLES } from "@/lib/kdl";
 import { getToken } from "@/lib/auth";
 
 const SCHEMA = "main";
@@ -16,9 +9,9 @@ const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 const TABLE_DEF = TABLES.find((t) => t.table_name === TABLE);
 
 async function ensureTable(token: string) {
-  const exists = await tableExists(token, SCHEMA, TABLE);
+  const exists = await pgTableExists(token, SCHEMA, TABLE);
   if (!exists && TABLE_DEF) {
-    await createTable(token, TABLE_DEF);
+    await pgCreateTable(token, TABLE_DEF);
   }
 }
 
@@ -44,7 +37,7 @@ export async function GET() {
       LEFT JOIN "${SCHEMA}"."tiers" t ON t.id = f.tier_id
       ORDER BY f.id DESC
     `;
-    const result = await executeSQL(token, sql);
+    const result = await pgExecuteSQL(token, sql);
 
     return NextResponse.json({ data: result.data || [] });
   } catch (error) {
@@ -74,7 +67,7 @@ export async function POST(request: NextRequest) {
     const numTierId = Number(tier_id);
 
     // Verify the target tier exists
-    const tierCheck = await executeSQL<{ id: number }>(
+    const tierCheck = await pgExecuteSQL<{ id: number }>(
       token,
       `SELECT id FROM "${SCHEMA}"."tiers" WHERE id = ${numTierId} LIMIT 1`,
     );
@@ -85,7 +78,7 @@ export async function POST(request: NextRequest) {
     await ensureTable(token);
 
     // Prevent duplicate found_name mapping
-    const dupCheck = await executeSQL<{ id: number }>(
+    const dupCheck = await pgExecuteSQL<{ id: number }>(
       token,
       `SELECT id FROM "${SCHEMA}"."${TABLE}" WHERE LOWER(found_name) = LOWER('${found_name.trim().replace(/'/g, "''")}') LIMIT 1`,
     );
@@ -93,7 +86,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "A mapping for that found_name already exists" }, { status: 400 });
     }
 
-    const lastRow = await getLastInsertedRow(token, KDL_LAKEHOUSE, TABLE, SCHEMA);
+    const lastRow = await pgGetLastInsertedRow(token, KDL_LAKEHOUSE, TABLE, SCHEMA);
     const lastId = Number((lastRow as Record<string, unknown>)?.id || 0);
     const nextId = Number.isFinite(lastId) ? lastId + 1 : 1;
     const now = new Date().toISOString();
@@ -105,10 +98,10 @@ export async function POST(request: NextRequest) {
       created_at: now,
     };
 
-    await insertIntoKDL(token, TABLE, [newMapping], SCHEMA);
+    await pgInsert(token, TABLE, [newMapping], SCHEMA);
 
     // Fetch with joined tier info to return
-    const inserted = await executeSQL(
+    const inserted = await pgExecuteSQL(
       token,
       `SELECT f.id, f.found_name, f.tier_id, f.created_at, t.tier_name, t.monetary_value
        FROM "${SCHEMA}"."${TABLE}" f
@@ -137,7 +130,7 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "found_name query param is required" }, { status: 400 });
     }
 
-    await deleteFromKDL(
+    await pgDelete(
       token,
       TABLE,
       `LOWER(found_name) = LOWER('${found_name.trim().replace(/'/g, "''")}')`,

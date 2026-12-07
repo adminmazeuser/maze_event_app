@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
+import { pgDb, pgExecuteSQL, sqlText } from "@/lib/db";
 import { getKamanClient } from "@/lib/kaman";
 import { getToken } from "@/lib/auth";
 import { decodeJWT } from "@/util";
-import { executeSQL } from "@/lib/kdl";
 
 const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 
@@ -32,7 +32,7 @@ export async function GET() {
       await Promise.all([
         // Events
         // (async () => {
-        //   const eventsResult = await kaman.kdl.query({
+        //   const eventsResult = await pgDb.query({
         //     lakeName: KDL_LAKEHOUSE,
         //     schemaName: "main",
         //     tableName: "events",
@@ -51,7 +51,7 @@ export async function GET() {
                 SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END) AS completedEvents
               FROM "main"."events"
             `;
-            const res = await executeSQL<{
+            const res = await pgExecuteSQL<{
               total: number | string;
               activeEvents: number | string;
               upcomingEvents: number | string;
@@ -82,7 +82,7 @@ export async function GET() {
                 SUM(CASE WHEN changed = true THEN 1 ELSE 0 END) AS changed
               FROM "main"."sponsors"
             `;
-            const res = await executeSQL<{
+            const res = await pgExecuteSQL<{
               total: number | string;
               changed: number | string;
             }>(token, sql);
@@ -136,7 +136,7 @@ export async function GET() {
       ORDER BY count DESC
     `;
 
-    const result = await executeSQL<{
+    const result = await pgExecuteSQL<{
       tier_name: string;
       count: number | string;
     }>(token, tierDistributionSql);
@@ -172,7 +172,7 @@ export async function GET() {
               ORDER BY sl.scraped_at DESC
               LIMIT 5
             `;
-            const res = await executeSQL<any>(token, sql);
+            const res = await pgExecuteSQL<any>(token, sql);
             return (res.data || []) as any[];
           } catch (err) {
             console.warn("Failed to fetch scrape logs", err);
@@ -196,10 +196,10 @@ export async function GET() {
                 e.description
               FROM "main"."user_events" ue
               LEFT JOIN "main"."events" e ON ue.event_id = e.id
-              WHERE ue.user_id = ${userId}
+              WHERE ue.user_id = ${sqlText(userId)}
               LIMIT 10000
             `;
-            const res = await executeSQL<any>(token, sql);
+            const res = await pgExecuteSQL<any>(token, sql);
             const rows = (res.data || []) as any[];
             const ids = rows.map((r) => Number(r.event_id));
             return { 

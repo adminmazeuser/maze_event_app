@@ -15,24 +15,67 @@ interface Subscriber {
   joined: string;
   status: "Active" | "Inactive";
   roles?: Array<{
-    id: number;
+    id: number | string;
     name: string;
     clientId?: number;
   }>;
 }
 
 interface KamanUser {
-  id: number;
+  id: number | string;
   username: string;
   email: string;
   created_at: string;
   invitation_status: string;
-  clientId: number;
+  clientId: number | string;
   clientName: string;
   roles: Array<{
-    id: number;
+    id: number | string;
     name: string;
   }>;
+}
+
+// Shape returned by /api/v1/admin/users
+interface AdminApiUser {
+  id: string;
+  email: string;
+  username: string;
+  displayName?: string;
+  role: string;
+  status: string;
+  organizationId: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+// The new API uses role keys; map them to the role names the UI expects.
+const ROLE_NAME_MAP: Record<string, string> = {
+  client_administrator: "Client Administrator",
+  client_admin: "Client Administrator",
+  admin: "Admin",
+  member: "Subscriber",
+  subscriber: "Subscriber",
+};
+
+// Convert a /api/v1/admin/users record into the old /api/auth/auth/users shape.
+function toLegacyUser(user: AdminApiUser): KamanUser {
+  const roleName =
+    ROLE_NAME_MAP[user.role] ||
+    user.role
+      .split("_")
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(" ");
+
+  return {
+    id: user.id,
+    username: user.displayName || user.username,
+    email: user.email,
+    created_at: user.createdAt,
+    invitation_status: user.status,
+    clientId: user.organizationId,
+    clientName: process.env.ORGANIZATION_NAME || "Maze Events",
+    roles: [{ id: user.role, name: roleName }],
+  };
 }
 
 export async function GET(
@@ -67,7 +110,7 @@ export async function GET(
     // FETCH USERS FROM API
     // =====================================================
     const response = await axios.get(
-      "https://kaman.ai/api/auth/auth/users",
+      "https://app32.kaman.ai/api/v1/admin/users",
       {
         params: searchQuery
           ? {
@@ -93,7 +136,7 @@ export async function GET(
       [];
 
     if (Array.isArray(data)) {
-      users = data;
+      users = data.map(toLegacyUser);
     } else if (
       Array.isArray(data?.data)
     ) {
@@ -156,7 +199,7 @@ export async function GET(
     // FETCH EVENT COUNTS
     // =====================================================
     const eventCountMap =
-      new Map<number, number>();
+      new Map<string, number>();
 
     try {
       if (userIds.length > 0) {
@@ -166,7 +209,9 @@ export async function GET(
         user_id,
         COUNT(*) as count
       FROM main.user_events
-      WHERE user_id IN (${userIds.join(",")})
+      WHERE user_id IN (${userIds
+        .map((id) => `'${String(id).replace(/'/g, "''")}'`)
+        .join(",")})
       GROUP BY user_id
     `,"mazeevents");
 
@@ -176,7 +221,7 @@ export async function GET(
         rows.forEach(
           (row: any) => {
             eventCountMap.set(
-              Number(
+              String(
                 row.user_id
               ),
               Number(
@@ -208,7 +253,7 @@ export async function GET(
 
           eventsAccess:
             eventCountMap.get(
-              user.id
+              String(user.id)
             ) || 0,
 
           joined: new Date(

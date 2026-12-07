@@ -22,14 +22,85 @@ type CachedKamanUser = {
 const KAMAN_USER_TTL_MS = 60_000;
 const kamanUserCache = new Map<string, { user: CachedKamanUser; expiresAt: number }>();
 
+// The new API uses role keys; map them to the role names the app checks for.
+const ROLE_NAME_MAP: Record<string, string> = {
+  client_administrator: 'Client Administrator',
+  client_admin: 'Client Administrator',
+  admin: 'Admin',
+  member: 'Subscriber',
+  subscriber: 'Subscriber',
+};
+
+/**
+ * Read user details from the JWT payload.
+ * NOTE: this only decodes the token, it does not verify the signature.
+ * Returns null if the token can't be decoded, has no `sub`, or is expired.
+ */
+function userFromToken(token: string): CachedKamanUser | null {
+  try {
+    const part = token.split('.')[1];
+    if (!part) return null;
+    const payload = JSON.parse(Buffer.from(part, 'base64url').toString('utf8')) as Record<string, unknown>;
+    if (!payload.sub) return null;
+    if (typeof payload.exp === 'number' && payload.exp * 1000 < Date.now()) return null;
+
+    const role = typeof payload.role === 'string' ? payload.role : '';
+    const roleName = ROLE_NAME_MAP[role] || role;
+
+    return {
+      id: payload.sub as string,
+      email: (payload.email as string) ?? '',
+      name:
+        (payload.displayName as string) ||
+        (payload.username as string) ||
+        ((payload.email as string) ?? '').split('@')[0],
+      username: payload.username as string | undefined,
+      roles: roleName ? [{ id: role, name: roleName }] : [],
+      clientId: payload.clientId,
+      organizationId: payload.organizationId,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function getCachedKamanUser(token: string): Promise<CachedKamanUser | null> {
+  console.log("======================getCachedKamanUser token======================")
+  console.log(token)
+  console.log("======================getCachedKamanUser token======================")
+
   const now = Date.now();
   const hit = kamanUserCache.get(token);
+
+  console.log("======================getCachedKamanUser hit======================")
+  console.log(hit)
+  console.log("======================getCachedKamanUser hit======================")
   if (hit && hit.expiresAt > now) {
     return hit.user;
   }
+
+  // Tokens from /api/v1/auth/token carry the user details in the JWT payload.
+  const fromToken = userFromToken(token);
+  console.log("======================getCachedKamanUser fromToken======================")
+  console.log(fromToken)
+  console.log("======================getCachedKamanUser fromToken======================")
+  if (fromToken) {
+    kamanUserCache.set(token, { user: fromToken, expiresAt: now + KAMAN_USER_TTL_MS });
+    return fromToken;
+  }
+
   try {
     const kamanUser = (await getKamanClient(token).users.getCurrentUser()) as unknown as Record<string, unknown>;
+    console.log("================kamanUser from auth==================")
+    console.log(kamanUser)
+    console.log("================kamanUser from auth==================")
+    // The old userinfo endpoint now returns Kaman's HTML page instead of a
+    // user. Don't treat (or cache) that as a user.
+    const fallbackId = kamanUser && typeof kamanUser === 'object' ? (kamanUser.id ?? kamanUser.sub) : undefined;
+    if (typeof fallbackId !== 'string' && typeof fallbackId !== 'number') {
+      return null;
+    }
+
     const user: CachedKamanUser = {
       id: (kamanUser.id ?? kamanUser.sub) as string | number,
       email: (kamanUser.email as string) ?? '',

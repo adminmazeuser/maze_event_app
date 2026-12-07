@@ -100,13 +100,14 @@ export function EventFormDialog({
   useEffect(() => {
     if (open && editingEvent) {
       setForm({
-        name: editingEvent.name,
-        description: editingEvent.description,
+        // Database fields can be null; form inputs need strings
+        name: editingEvent.name ?? "",
+        description: editingEvent.description ?? "",
         startDate: getEventField(editingEvent, "startDate"),
         endDate: getEventField(editingEvent, "endDate"),
-        location: editingEvent.location,
+        location: editingEvent.location ?? "",
         sponsorsPortalLink: getEventField(editingEvent, "sponsorsPortalLink"),
-        status: editingEvent.status,
+        status: editingEvent.status ?? "",
         isFree: editingEvent.isFree ?? false,
       });
     } else if (open) {

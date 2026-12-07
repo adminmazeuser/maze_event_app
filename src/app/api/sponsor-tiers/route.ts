@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { executeSQL } from "@/lib/kdl";
+import { pgExecuteSQL } from "@/lib/db";
+
 import { getToken } from "@/lib/auth";
 
 const SCHEMA = "main";
@@ -25,7 +26,7 @@ export async function GET() {
       ORDER BY s.tier ASC
     `;
 
-    const result = await executeSQL<{ tier: string }>(token, sql);
+    const result = await pgExecuteSQL<{ tier: string }>(token, sql);
     const tiers = (result.data || []).map((row) => {
       const values = Object.values(row as Record<string, unknown>);
       return String(values[0] ?? "");

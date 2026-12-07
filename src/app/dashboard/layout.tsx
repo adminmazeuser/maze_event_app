@@ -55,9 +55,17 @@ function getUserFromCookie(): UserData | null {
 }
 
 function isAdminUser(user: UserData | null): boolean {
-  if (!user) return false;
-  const roleNames = user.roles?.map((r) => r.name.toLowerCase()) || [];
-  return roleNames.includes("admin") || roleNames.includes("client administrator");
+  console.log("isAdminUser user =================>", user);
+  if (!user) {
+    console.log("isAdminUser: no user, returning false");
+    return false;
+  }
+  console.log("isAdminUser user.roles =================>", user.roles);
+  const roleNames = (user.roles || []).map((r: any) => String((typeof r === "string" ? r : r?.name) ?? "").toLowerCase());
+  console.log("isAdminUser roleNames =================>", roleNames);
+  const isAdmin = roleNames.includes("admin") || roleNames.includes("client_administrator") || roleNames.includes("client administrator");
+  console.log("isAdminUser isAdmin =================>", isAdmin);
+  return isAdmin;
 }
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
@@ -90,6 +98,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   }, [router]);
 
   const isAdmin = isAdminUser(user);
+  console.log(isAdmin,"============================isAdmin")
   const currentNavItems = isAdmin ? adminNavItems : subscriberNavItems;
 
   const handleSignOut = async () => {
@@ -112,7 +121,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   return (
     <div className="flex h-screen overflow-hidden">
       {/* Sidebar */}
-      <aside className="w-64 bg-sidebar text-sidebar-foreground flex flex-col border-r border-sidebar-border">
+      <aside className="w-56 xl:w-64 shrink-0 bg-sidebar text-sidebar-foreground flex flex-col border-r border-sidebar-border">
         <div className="flex items-center gap-2 p-5 border-b border-sidebar-border">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground font-bold text-sm">
             M

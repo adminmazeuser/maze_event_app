@@ -1,19 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
+import { pgCreateTable, pgDb, pgInsertRows, pgTableExists, pgUpdateRows } from "@/lib/db";
 import { getKamanClient } from "@/lib/kaman";
 import { getToken } from "@/lib/auth";
-import type { UITool, Field } from "@yoctotta/kaman-connector";
-import {
-  createTable,
-  tableExists,
-  TABLES,
-} from "@/lib/kdl";
+import { runAgentWithUiTool, type AgentUiTool } from "@/lib/kamanAgent";
+import { TABLES } from "@/lib/kdl";
 
 // =====================================================
 // CONFIG
 // =====================================================
 const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 const PROFILE_SCRAPE_EXPERT_ID =
-  process.env.SCRAPE_SPONSOR_PROFILE_ID || "942_0";
+  // process.env.SCRAPE_SPONSOR_PROFILE_ID || "942_0";
+  process.env.SCRAPE_SPONSOR_PROFILE_ID || "fbdda242-9ff0-40cf-8ab8-56bdbbfbf3a3";
 
 // =====================================================
 // TYPES
@@ -169,60 +167,32 @@ function profileFieldsDiffer(
 // =====================================================
 // AGENT TOOL / PROMPT
 // =====================================================
-const PROFILE_EXTRACTION_TOOL: UITool = {
+const PROFILE_EXTRACTION_TOOL: AgentUiTool = {
   name: "return_profile",
   description:
     "Return the extracted sponsor profile/contact data as a structured object. Call this tool with whatever fields you found (use null/empty for anything you could not find).",
-  inputFields: [
-    {
-      name: "linkedin_url",
-      description:
-        "Official LinkedIn company or profile URL for the sponsor (or null if not found)",
-      type: "string",
-      required: false,
+  inputSchema: {
+    type: "object",
+    properties: {
+      linkedin_url: {
+        type: ["string", "null"],
+        description: "Official LinkedIn company or profile URL for the sponsor (or null if not found)",
+      },
+      email: {
+        type: ["string", "null"],
+        description: "Public contact email for the sponsor (or null if not found)",
+      },
+      contact_number: {
+        type: ["string", "null"],
+        description: "Public contact phone number for the sponsor (or null if not found)",
+      },
+      website_url: {
+        type: ["string", "null"],
+        description: "Official company website URL for the sponsor (or null if not found)",
+      },
+      description: { type: ["string", "null"], description: "Description" },
     },
-    {
-      name: "email",
-      description:
-        "Public contact email for the sponsor (or null if not found)",
-      type: "string",
-      required: false,
-    },
-    {
-      name: "contact_number",
-      description:
-        "Public contact phone number for the sponsor (or null if not found)",
-      type: "string",
-      required: false,
-    },
-    {
-      name: "website_url",
-      description:
-        "Official company website URL for the sponsor (or null if not found)",
-      type: "string",
-      required: false,
-    },
-    {
-      name: "description",
-      description: "Description",
-      type: "string",
-      required: false,
-    },
-  ] as Field[],
-  outputFields: [
-    {
-      name: "success",
-      description: "Whether the profile was received successfully",
-      type: "boolean",
-      required: true,
-    },
-    {
-      name: "message",
-      description: "Status message",
-      type: "string",
-      required: true,
-    },
-  ] as Field[],
+  },
 };
 
 const PROFILE_EXTRACTION_PROMPT = `Find the public profile / contact details for the sponsor below.
@@ -270,16 +240,17 @@ function sqlVal(val: unknown): string {
 }
 
 /**
- * Run SQL via the shared Kaman instance.
+ * Run a KDL row write (insert/update). The v1 query-sql endpoint is
+ * read-only, so writes go through the rows endpoints instead of SQL.
  */
-async function execSQL(kaman: any, sql: string): Promise<boolean> {
+async function execWrite(label: string, write: () => Promise<unknown>): Promise<boolean> {
   try {
-    console.log(`[ProfileScrape:SQL] ${sql.substring(0, 300)}`);
-    await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
-    console.log(`[ProfileScrape:SQL] OK`);
+    console.log(`[ProfileScrape:WRITE] ${label}`);
+    await write();
+    console.log(`[ProfileScrape:WRITE] OK`);
     return true;
   } catch (error: any) {
-    console.error(`[ProfileScrape:SQL] FAILED`, {
+    console.error(`[ProfileScrape:WRITE] FAILED`, {
       status: error?.status,
       statusText: error?.statusText,
       message: error?.message,
@@ -297,7 +268,7 @@ async function execSQL(kaman: any, sql: string): Promise<boolean> {
  * and extract { linkedin_url, email, contact_number } via uiTool.
  */
 async function extractProfileViaAgent(
-  kaman: any,
+  token: string | null | undefined,
   sponsorName: string,
   websiteUrl: string | null,
   existingDescription: string | null,
@@ -311,12 +282,8 @@ async function extractProfileViaAgent(
     .replace(/\{\{sponsor_name\}\}/g, sponsorName)
     .replace(/\{\{description\}\}/g, descriptionForPrompt);
 
-  const sessionId = `scrape-profile-${Date.now()}-${Math.floor(
-    Math.random() * 10000,
-  )}`;
-
   console.log(
-    `[ProfileScrape] Agent call | sponsor="${sponsorName}" | source_type=${sourceType} | source=${source} | session=${sessionId}`,
+    `[ProfileScrape] Agent call | sponsor="${sponsorName}" | source_type=${sourceType} | source=${source}`,
   );
 
   let profile: ExtractedProfile = {
@@ -329,44 +296,29 @@ async function extractProfileViaAgent(
   let gotToolResult = false;
 
   try {
-    const streamPayload = {
-      sessionId,
-      expertId: PROFILE_SCRAPE_EXPERT_ID,
-      input: { type: "text", text: prompt },
-      uiTools: [PROFILE_EXTRACTION_TOOL],
-    };
+    const { toolArgs } = await runAgentWithUiTool<Record<string, unknown>>({
+      token,
+      agentId: PROFILE_SCRAPE_EXPERT_ID,
+      prompt,
+      uiTool: PROFILE_EXTRACTION_TOOL,
+      sessionName: `scrape-profile-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+      toolResultMessage: () => "Profile received",
+      label: "[ProfileScrape:Agent]",
+    });
 
-    for await (const msg of kaman.chat.sendMessage(streamPayload)) {
-      if (msg.error) {
-        console.error(`[ProfileScrape] Stream error`, msg.error);
-      }
-      if (msg.tool?.toolName !== "return_profile") continue;
-
+    if (toolArgs) {
       gotToolResult = true;
-      const args = msg.tool.args || {};
       profile = {
-        linkedin_url: normalizeStr(args.linkedin_url),
-        email: normalizeStr(args.email),
-        contact_number: normalizeStr(args.contact_number),
-        website_url: normalizeStr(args.website_url),
-        description: normalizeStr(args.description),
+        linkedin_url: normalizeStr(toolArgs.linkedin_url),
+        email: normalizeStr(toolArgs.email),
+        contact_number: normalizeStr(toolArgs.contact_number),
+        website_url: normalizeStr(toolArgs.website_url),
+        description: normalizeStr(toolArgs.description),
       };
-
-      try {
-        await kaman.chat.respondToTool(sessionId, msg.tool.id, {
-          success: true,
-          message: "Profile received",
-        });
-      } catch (respondError: any) {
-        console.error(
-          `[ProfileScrape] respondToTool failed`,
-          respondError?.message,
-        );
-      }
     }
   } catch (error: any) {
     console.error(
-      `[ProfileScrape] Agent stream failed for sponsor="${sponsorName}"`,
+      `[ProfileScrape] Agent run failed for sponsor="${sponsorName}"`,
       error?.message,
     );
   }
@@ -392,7 +344,7 @@ async function fetchExistingProfile(
   kaman: any,
   sponsorId: number,
 ): Promise<ExistingProfileRow | undefined> {
-  const result = await kaman.kdl.query({
+  const result = await pgDb.query({
     lakeName: KDL_LAKEHOUSE,
     schemaName: "main",
     tableName: "sponsor_profile",
@@ -451,27 +403,28 @@ async function fetchExistingProfile(
  * sponsor_id has no existing row (via the prefetched map).
  */
 async function insertSponsorProfile(
-  kaman: any,
+  token: string | undefined,
   profileId: number,
   sponsorId: number,
   fields: ProfileFields,
   now: string,
 ): Promise<boolean> {
-  const cols = `"id", "sponsor_id", "linkdin_url", "email", "website_url", "contact_number", "description", "sponsor_name", "created_at", "updated_at"`;
-  const vals = [
-    profileId,
-    sponsorId,
-    sqlVal(fields.linkedin_url),
-    sqlVal(fields.email),
-    sqlVal(fields.website_url),
-    sqlVal(fields.contact_number),
-    sqlVal(fields.description),
-    sqlVal(fields.sponsor_name),
-    sqlVal(now),
-    sqlVal(now),
-  ].join(", ");
-  const sql = `INSERT INTO "main"."sponsor_profile" (${cols}) VALUES (${vals})`;
-  return execSQL(kaman, sql);
+  return execWrite(`INSERT sponsor_profile sponsor_id=${sponsorId}`, () =>
+    pgInsertRows(token, KDL_LAKEHOUSE, "main", "sponsor_profile", [
+      {
+        id: profileId,
+        sponsor_id: sponsorId,
+        linkdin_url: fields.linkedin_url ?? null,
+        email: fields.email ?? null,
+        website_url: fields.website_url ?? null,
+        contact_number: fields.contact_number ?? null,
+        description: fields.description ?? null,
+        sponsor_name: fields.sponsor_name ?? null,
+        created_at: now,
+        updated_at: now,
+      },
+    ]),
+  );
 }
 
 /**
@@ -479,24 +432,29 @@ async function insertSponsorProfile(
  * and bump updated_at.
  */
 async function updateSponsorProfile(
-  kaman: any,
+  token: string | undefined,
   rowId: number,
   fields: ProfileFields,
   now: string,
 ): Promise<boolean> {
-  const sql = `
-    UPDATE "main"."sponsor_profile"
-    SET
-      "linkdin_url"    = ${sqlVal(fields.linkedin_url)},
-      "email"          = ${sqlVal(fields.email)},
-      "website_url"    = ${sqlVal(fields.website_url)},
-      "contact_number" = ${sqlVal(fields.contact_number)},
-      "description"    = ${sqlVal(fields.description)},
-      "sponsor_name"   = ${sqlVal(fields.sponsor_name)},
-      "updated_at"     = ${sqlVal(now)}
-    WHERE "id" = ${rowId}
-  `;
-  return execSQL(kaman, sql);
+  return execWrite(`UPDATE sponsor_profile id=${rowId}`, () =>
+    pgUpdateRows(
+      token,
+      KDL_LAKEHOUSE,
+      "main",
+      "sponsor_profile",
+      {
+        linkdin_url: fields.linkedin_url ?? null,
+        email: fields.email ?? null,
+        website_url: fields.website_url ?? null,
+        contact_number: fields.contact_number ?? null,
+        description: fields.description ?? null,
+        sponsor_name: fields.sponsor_name ?? null,
+        updated_at: now,
+      },
+      `"id" = ${Number(rowId)}`,
+    ),
+  );
 }
 
 /**
@@ -506,7 +464,7 @@ async function fetchSponsor(
   kaman: any,
   sponsorId: number,
 ): Promise<SponsorRow | null> {
-  const result = await kaman.kdl.query({
+  const result = await pgDb.query({
     lakeName: KDL_LAKEHOUSE,
     schemaName: "main",
     tableName: "sponsors",
@@ -529,7 +487,7 @@ async function allocateNextProfileId(kaman: any): Promise<number | null> {
   let lastErr: unknown;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const result = await kaman.kdl.query({
+      const result = await pgDb.query({
         lakeName: KDL_LAKEHOUSE,
         schemaName: "main",
         tableName: "sponsor_profile",
@@ -588,17 +546,21 @@ export async function POST(_request: NextRequest) {
     );
 
     const kaman = getKamanClient(token);
+console.log("=================Kaman Details===============");
 
+console.log(kaman,"=================kaman")
+
+console.log("=================Kaman Details===============");
     // -----------------------------------------------
     // ENSURE REQUIRED TABLES EXIST (parallel)
     // -----------------------------------------------
     await Promise.all(
       ["sponsors", "sponsor_profile"].map(async (tableName) => {
-        const exists = await tableExists(token, "main", tableName);
+        const exists = await pgTableExists(token, "main", tableName);
         if (!exists) {
           const tableDef = TABLES.find((t) => t.table_name === tableName);
           if (tableDef) {
-            await createTable(token, tableDef);
+            await pgCreateTable(token, tableDef);
             console.log(`[ProfileScrape] Created table=${tableName}`);
           }
         }
@@ -662,7 +624,7 @@ console.log("=================Existing Details===============");
 
     try {
       const scraped = await extractProfileViaAgent(
-        kaman,
+        token,
         sponsor.name,
         sponsorWebsiteUrl,
         existing?.description ?? null,
@@ -679,7 +641,7 @@ console.log("=================Existing Details===============");
         if (profileFieldsDiffer(existing, candidate)) {
           console.log(`[ProfileScrape] Updating existing profile`);
           const ok = await updateSponsorProfile(
-            kaman,
+            token,
             existing.id,
             candidate,
             now,
@@ -707,7 +669,7 @@ console.log("=================Existing Details===============");
       } else {
         const profileId = nextProfileId++;
         const ok = await insertSponsorProfile(
-          kaman,
+          token,
           profileId,
           sponsor.id,
           candidate,

@@ -5,7 +5,7 @@
  * Creates and manages tables in the shipgpt lakehouse.
  */
 
-import { getKamanClient } from "./kaman";
+import { getKamanClient, kdlDeleteRows, kdlInsertRows, kdlUpdateRows } from "./kaman";
 
 const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 
@@ -809,28 +809,19 @@ export async function insertIntoKDL(
   schemaName: string = "main",
 ): Promise<boolean> {
   if (data.length === 0) return true;
-  const baseUrl = process.env.KAMAN_API_URL || "https://kaman.ai";
+  const baseUrl = process.env.KAMAN_API_URL || "https://app32.kaman.ai";
   console.log(
     `[KDL] insertIntoKDL: ${data.length} row(s) into ${schemaName}.${tableName} | lakehouse=${KDL_LAKEHOUSE} | baseUrl=${baseUrl} | token=${token ? token.substring(0, 8) + "..." : "none"}`,
   );
 
   let successCount = 0;
-  const kaman = getKamanClient(token);
 
+  // Insert one row at a time so one bad row doesn't fail the rest.
   for (let i = 0; i < data.length; i++) {
     const row = data[i];
-    const columns = Object.keys(row);
-    const values = columns.map((col) => formatSQLValue(row[col]));
-    const sql = `INSERT INTO "${schemaName}"."${tableName}" ("${columns.join('", "')}") VALUES (${values.join(", ")});`;
-    console.log("====================SQL===========================");
-    console.log(sql);
-    console.log("====================SQL===========================");
-
     try {
-      console.log(
-        `[KDL] INSERT [${i + 1}/${data.length}] ${tableName}: ${sql.substring(0, 200)}...`,
-      );
-      await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
+      console.log(`[KDL] INSERT [${i + 1}/${data.length}] ${tableName}:`, row);
+      await kdlInsertRows(token, KDL_LAKEHOUSE, schemaName, tableName, [row]);
       successCount++;
       console.log(`[KDL] INSERT [${i + 1}/${data.length}] ${tableName}: OK`);
     } catch (error: any) {
@@ -840,7 +831,6 @@ export async function insertIntoKDL(
           status: error?.status,
           statusText: error?.statusText,
           message: error?.message,
-          sql: sql.substring(0, 300),
         },
       );
     }
@@ -863,7 +853,7 @@ export async function upsertIntoKDL(
   whereClause: string,
   schemaName: string = "main",
 ): Promise<boolean> {
-  const baseUrl = process.env.KAMAN_API_URL || "https://kaman.ai";
+  const baseUrl = process.env.KAMAN_API_URL || "https://app32.kaman.ai";
   console.log(
     `[KDL] upsertIntoKDL: ${schemaName}.${tableName} WHERE ${whereClause} | baseUrl=${baseUrl}`,
   );
@@ -882,21 +872,17 @@ export async function upsertIntoKDL(
 
     if (existing.data && existing.data.length > 0) {
       // UPDATE
-      const setClauses = Object.entries(data)
-        .filter(([col]) => col !== "id" && col !== "created_at") // don't update id or created_at
-        .map(([col, val]) => `"${col}" = ${formatSQLValue(val)}`)
-        .join(", ");
-      const sql = `UPDATE "${schemaName}"."${tableName}" SET ${setClauses} WHERE ${whereClause}`;
-      console.log(`[KDL] UPSERT (UPDATE): ${sql.substring(0, 300)}...`);
-      await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
+      // don't update id or created_at
+      const set = Object.fromEntries(
+        Object.entries(data).filter(([col]) => col !== "id" && col !== "created_at"),
+      );
+      console.log(`[KDL] UPSERT (UPDATE): ${tableName} WHERE ${whereClause}`);
+      await kdlUpdateRows(token, KDL_LAKEHOUSE, schemaName, tableName, set, whereClause);
       console.log(`[KDL] UPSERT (UPDATE): OK`);
     } else {
       // INSERT
-      const columns = Object.keys(data);
-      const values = columns.map((col) => formatSQLValue(data[col]));
-      const sql = `INSERT INTO "${schemaName}"."${tableName}" ("${columns.join('", "')}") VALUES (${values.join(", ")})`;
-      console.log(`[KDL] UPSERT (INSERT): ${sql.substring(0, 300)}...`);
-      await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
+      console.log(`[KDL] UPSERT (INSERT): ${tableName}`);
+      await kdlInsertRows(token, KDL_LAKEHOUSE, schemaName, tableName, [data]);
       console.log(`[KDL] UPSERT (INSERT): OK`);
     }
 
@@ -923,15 +909,8 @@ export async function updateInKDL(
   schemaName: string = "main",
 ): Promise<boolean> {
   try {
-    const kaman = getKamanClient(token);
-
-    const setClauses = Object.entries(data)
-      .map(([col, val]) => `"${col}" = ${formatSQLValue(val)}`)
-      .join(", ");
-
-    const sql = `UPDATE "${schemaName}"."${tableName}" SET ${setClauses} WHERE ${whereClause}`;
-    console.log(`[KDL] UPDATE ${tableName}: ${sql.substring(0, 300)}...`);
-    await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
+    console.log(`[KDL] UPDATE ${tableName} WHERE ${whereClause}:`, data);
+    await kdlUpdateRows(token, KDL_LAKEHOUSE, schemaName, tableName, data, whereClause);
     console.log(`[KDL] UPDATE ${tableName}: OK`);
     return true;
   } catch (error: any) {
@@ -954,9 +933,7 @@ export async function deleteFromKDL(
   schemaName: string = "main",
 ): Promise<boolean> {
   try {
-    const kaman = getKamanClient(token);
-    const sql = `DELETE FROM "${schemaName}"."${tableName}" WHERE ${whereClause}`;
-    await kaman.kdl.executeSQL(sql, KDL_LAKEHOUSE);
+    await kdlDeleteRows(token, KDL_LAKEHOUSE, schemaName, tableName, whereClause);
     return true;
   } catch (error) {
     console.error(`[KDL] Error deleting from ${tableName}:`, error);

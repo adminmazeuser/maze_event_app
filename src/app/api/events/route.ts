@@ -1,15 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { pgCreateTable, pgDb, pgDelete, pgGetLastInsertedRow, pgInsert, pgTableExists, pgUpdate, sqlText } from "@/lib/db";
 import { getKamanClient } from "@/lib/kaman";
-import {
-  createTable,
-  insertIntoKDL,
-  updateInKDL,
-  deleteFromKDL,
-  syncTableSchema,
-  tableExists,
-  TABLES,
-  getLastInsertedRow,
-} from "@/lib/kdl";
+import { TABLES } from "@/lib/kdl";
 import { getToken, getCachedKamanUser} from "@/lib/auth";
 import { decodeJWT } from "@/util";
 
@@ -208,6 +200,10 @@ export async function GET(request: NextRequest) {
           token
         );
 
+        console.log("======================kaman User======================")
+        console.log(kamanUser)
+        console.log("======================kaman User======================")
+
       if (kamanUser) {
         user = {
           id: String(
@@ -284,13 +280,11 @@ export async function GET(request: NextRequest) {
       const subscriberEventsSQL = `
         SELECT DISTINCT event_id
         FROM "${schema}"."user_events"
-        WHERE user_id = ${Number(
-          userId
-        )}
+        WHERE user_id = ${sqlText(userId)}
       `;
 
       const subscriberEventsResult =
-        await kaman.kdl.executeSQL(
+        await pgDb.executeSQL(
           subscriberEventsSQL,
           lakeName
         );
@@ -496,12 +490,12 @@ export async function GET(request: NextRequest) {
         sponsorsCountResult,
         sponsorsDataResult,
       ] = await Promise.all([
-        kaman.kdl.executeSQL(
+        pgDb.executeSQL(
           sponsorsCountSQL,
           lakeName
         ),
 
-        kaman.kdl.executeSQL(
+        pgDb.executeSQL(
           sponsorsDataSQL,
           lakeName
         ),
@@ -703,12 +697,12 @@ export async function GET(request: NextRequest) {
       eventsResult,
       totalResult,
     ] = await Promise.all([
-      kaman.kdl.executeSQL(
+      pgDb.executeSQL(
         eventsSQL,
         lakeName
       ),
 
-      kaman.kdl.executeSQL(
+      pgDb.executeSQL(
         countSQL,
         lakeName
       ),
@@ -794,12 +788,12 @@ export async function GET(request: NextRequest) {
       userEventsResult,
       sponsorsResult,
     ] = await Promise.all([
-      kaman.kdl.executeSQL(
+      pgDb.executeSQL(
         userEventsSQL,
         lakeName
       ),
 
-      kaman.kdl.executeSQL(
+      pgDb.executeSQL(
         sponsorsSQL,
         lakeName
       ),
@@ -1008,7 +1002,7 @@ export async function POST(request: NextRequest) {
     const token:any = await getToken();
     const kaman = getKamanClient(token);
 
-    const existingEvent = await kaman.kdl.query({
+    const existingEvent = await pgDb.query({
       lakeName: process.env.KDL_LAKEHOUSE || "mazeevents",
       schemaName: EVENTS_TABLE?.schema_name || "main",
       tableName: EVENTS_TABLE?.table_name || "events",
@@ -1020,17 +1014,17 @@ export async function POST(request: NextRequest) {
     }
  try {
       // Check if category_values table exists, create if not
-      const exists = await tableExists(token, "main", "events");
+      const exists = await pgTableExists(token, "main", "events");
       if (!exists) {
         console.log(" Table doesn't exist, creating...");
         const tableDefinition = TABLES.find((t) => t.table_name === "events");
         if (tableDefinition) {
-          await createTable(token, tableDefinition);
+          await pgCreateTable(token, tableDefinition);
           console.log(" Table created successfully");
         }
       }
       const lakehouse = process.env.KDL_LAKEHOUSE || "mazeevents";
-      const lastRow = await getLastInsertedRow(token, lakehouse, "events", "main");
+      const lastRow = await pgGetLastInsertedRow(token, lakehouse, "events", "main");
       console.log("==========lastrow==============");
       console.log(lastRow);
       console.log("==========lastrow==============");
@@ -1055,7 +1049,7 @@ export async function POST(request: NextRequest) {
       };
 
       console.log(" Creating value:", valueData);
-      const result = await insertIntoKDL(token, "events", [valueData]);
+      const result = await pgInsert(token, "events", [valueData]);
       console.log(" Insert result:", result);
 
       return NextResponse.json({valueData:valueData,insertResult:result}, { status: 201 });
@@ -1104,7 +1098,7 @@ export async function PUT(request: NextRequest) {
     }
 
     // Check if the event exists
-    const existingEvent = await kaman.kdl.query({
+    const existingEvent = await pgDb.query({
       lakeName: process.env.KDL_LAKEHOUSE || "mazeevents",
       schemaName: EVENTS_TABLE?.schema_name || "main",
       tableName: EVENTS_TABLE?.table_name || "events",
@@ -1116,7 +1110,7 @@ export async function PUT(request: NextRequest) {
     }
 
     // Update the event
-    const success = await updateInKDL(
+    const success = await pgUpdate(
       token as string,
       "events",
       {
@@ -1172,7 +1166,7 @@ export async function DELETE(request: NextRequest) {
     const kaman = getKamanClient(token);
 
     // Check if the event exists
-    const existingEvent = await kaman.kdl.query({
+    const existingEvent = await pgDb.query({
       lakeName: process.env.KDL_LAKEHOUSE || "mazeevents",
       schemaName: EVENTS_TABLE?.schema_name || "main",
       tableName: EVENTS_TABLE?.table_name || "events",
@@ -1184,7 +1178,7 @@ export async function DELETE(request: NextRequest) {
     }
 
     // Delete the event
-    const success = await deleteFromKDL(
+    const success = await pgDelete(
       token as string,
       "events",
       `id = ${eventId}`,

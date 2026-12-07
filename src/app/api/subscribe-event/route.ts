@@ -1,8 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getKamanClient } from "@/lib/kaman";
+import { getKamanClient, kdlDeleteRows, kdlInsertRows } from "@/lib/kaman";
 import { createTable, getLastInsertedRow, insertIntoKDL, updateInKDL, deleteFromKDL, tableExists, TABLES } from "@/lib/kdl";
 import { getToken } from "@/lib/auth";
+import { pgDb } from "@/lib/db";
 import { decodeJWT } from "@/util";
+
+// Quote a value for SQL: numbers as-is, everything else as an escaped string.
+function sqlLiteral(value: unknown): string {
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -29,6 +36,8 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+    // User ids are now UUID strings, so they must be quoted in SQL.
+    const sqlUserId = sqlLiteral(user.id);
 
     const body = await request.json();
 
@@ -75,7 +84,7 @@ export async function POST(request: NextRequest) {
         .filter((n) => Number.isFinite(n))
         .join(",");
 
-      const eventsCheck = await kaman.kdl.executeSQL(
+      const eventsCheck = await pgDb.executeSQL(
         `SELECT id FROM "main"."events" WHERE id IN (${addInList})`,
         lakeName
       );
@@ -83,16 +92,16 @@ export async function POST(request: NextRequest) {
         ((eventsCheck?.data || []) as any[]).map((r) => String(r.id))
       );
 
-      const existing = await kaman.kdl.executeSQL(
+      const existing = await pgDb.executeSQL(
         `SELECT event_id FROM "main"."user_events"
-         WHERE user_id = ${user.id} AND event_id IN (${addInList})`,
+         WHERE user_id = ${sqlUserId} AND event_id IN (${addInList})`,
         lakeName
       );
       const alreadySubscribed = new Set(
         ((existing?.data || []) as any[]).map((r) => String(r.event_id))
       );
 
-      const maxIdResult = await kaman.kdl.executeSQL(
+      const maxIdResult = await pgDb.executeSQL(
         `SELECT MAX(id) AS max_id FROM "main"."user_events"`,
         lakeName
       );
@@ -111,18 +120,14 @@ export async function POST(request: NextRequest) {
           continue;
         }
 
-        const insertSQL = `
-          INSERT INTO "main"."user_events"
-          ("id", "user_id", "event_id", "subscribed_at")
-          VALUES (
-            ${nextId},
-            ${user.id},
-            ${Number(eventId)},
-            '${subscribedAt}'
-          )
-        `;
-
-        await kaman.kdl.executeSQL(insertSQL, lakeName);
+        await kdlInsertRows(token, lakeName, "main", "user_events", [
+          {
+            id: nextId,
+            user_id: user.id,
+            event_id: Number(eventId),
+            subscribed_at: subscribedAt,
+          },
+        ]);
         subscribed.push({ id: nextId, event_id: eventId });
         nextId++;
       }
@@ -139,9 +144,9 @@ export async function POST(request: NextRequest) {
         .filter((n) => Number.isFinite(n))
         .join(",");
 
-      const existingForRemove = await kaman.kdl.executeSQL(
+      const existingForRemove = await pgDb.executeSQL(
         `SELECT event_id FROM "main"."user_events"
-         WHERE user_id = ${user.id} AND event_id IN (${removeInList})`,
+         WHERE user_id = ${sqlUserId} AND event_id IN (${removeInList})`,
         lakeName
       );
       const subscribedSet = new Set(
@@ -156,13 +161,13 @@ export async function POST(request: NextRequest) {
           continue;
         }
 
-        const deleteSQL = `
-          DELETE FROM "main"."user_events"
-          WHERE user_id = ${user.id}
-          AND event_id = ${Number(eventId)}
-        `;
-
-        await kaman.kdl.executeSQL(deleteSQL, lakeName);
+        await kdlDeleteRows(
+          token,
+          lakeName,
+          "main",
+          "user_events",
+          `user_id = ${sqlUserId} AND event_id = ${Number(eventId)}`
+        );
         removed.push(eventId);
       }
     }
@@ -366,7 +371,7 @@ export async function GET(request: NextRequest) {
       ) e
       LEFT JOIN "${schema}"."user_events" ue
         ON e.id = ue.event_id
-        AND ue.user_id = ${userId}
+        AND ue.user_id = ${sqlLiteral(userId)}
       ORDER BY CAST(e.id AS INTEGER) ASC
     `;
 
@@ -386,11 +391,11 @@ export async function GET(request: NextRequest) {
 
     const [eventsResult, countResult] =
       await Promise.all([
-        kaman.kdl.executeSQL(
+        pgDb.executeSQL(
           eventsSQL,
           lakeName,
         ),
-        kaman.kdl.executeSQL(
+        pgDb.executeSQL(
           countSQL,
           lakeName,
         ),
