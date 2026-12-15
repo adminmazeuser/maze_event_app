@@ -4,7 +4,7 @@ import {
   NextResponse,
 } from "next/server";
 
-import { getKamanClient } from "@/lib/kaman";
+import { prisma } from "@/lib/prisma";
 
 interface Subscriber {
   id: string | number;
@@ -188,48 +188,24 @@ export async function GET(
       );
 
     // =====================================================
-    // KAMAN CLIENT
-    // =====================================================
-    const kaman =
-      getKamanClient(
-        kamanToken
-      );
-
-    // =====================================================
     // FETCH EVENT COUNTS
+    // Read from Postgres: the Kaman lake copy of user_events is stale
+    // (it has none of the current users' subscriptions).
     // =====================================================
     const eventCountMap =
       new Map<string, number>();
 
     try {
       if (userIds.length > 0) {
-     const result =
-  await kaman.kdl.executeSQL(`
-      SELECT 
-        user_id,
-        COUNT(*) as count
-      FROM main.user_events
-      WHERE user_id IN (${userIds
-        .map((id) => `'${String(id).replace(/'/g, "''")}'`)
-        .join(",")})
-      GROUP BY user_id
-    `,"mazeevents");
+        const counts = await prisma.user_events.groupBy({
+          by: ["user_id"],
+          where: { user_id: { in: userIds.map((id) => String(id)) } },
+          _count: { _all: true },
+        });
 
-        const rows =
-          result.data || [];
-
-        rows.forEach(
-          (row: any) => {
-            eventCountMap.set(
-              String(
-                row.user_id
-              ),
-              Number(
-                row.count
-              )
-            );
-          }
-        );
+        counts.forEach((row) => {
+          eventCountMap.set(row.user_id, row._count._all);
+        });
       }
     } catch (error) {
       console.warn(

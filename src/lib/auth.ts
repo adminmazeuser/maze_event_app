@@ -3,9 +3,7 @@ import type { User } from '@/types';
 import { headers } from 'next/headers';
 import type { NextResponse } from 'next/server';
 import { getKamanClient } from './kaman';
-
-const TOKEN_COOKIE = 'mazeEvents_token';
-const USER_COOKIE = 'mazeEvents_user';
+import { REFRESH_COOKIE, TOKEN_COOKIE, USER_COOKIE, authCookieOptions } from './authTokens';
 
 // In-memory cache for the Kaman user lookup so that we don't hit
 // users.getCurrentUser() on every API request. Token strings are opaque
@@ -204,21 +202,26 @@ export async function isAuthenticated(): Promise<boolean> {
 }
 
 /**
- * Set authentication cookies (used in API routes)
+ * Set authentication cookies (used in API routes).
+ * With a refresh token, src/proxy.ts renews the access token before it
+ * expires, and the cookies last as long as the refresh token.
  */
-export function setAuthCookies(response: NextResponse, token: string, user: User): void {
+export function setAuthCookies(
+  response: NextResponse,
+  token: string,
+  user: User,
+  refreshToken?: string,
+): void {
   dlog("======================from setAuthCookies================", { token, user });
 
-  const cookieOptions = {
-    httpOnly: true,
-    // secure: process.env.NODE_ENV === 'production',
-    secure:false,
-    sameSite: 'lax' as const,
-    maxAge: 60 * 60 * 24 * 7, // 7 days
-    path: '/',
-  };
+  const cookieOptions = authCookieOptions(refreshToken);
 
   response.cookies.set(TOKEN_COOKIE, token, cookieOptions);
+  if (refreshToken) {
+    response.cookies.set(REFRESH_COOKIE, refreshToken, cookieOptions);
+  } else {
+    response.cookies.delete(REFRESH_COOKIE);
+  }
 
   // Strip role_resources to keep the cookie under the 4KB browser limit
   const cookieUser = {
@@ -237,6 +240,7 @@ export function setAuthCookies(response: NextResponse, token: string, user: User
 export function clearAuthCookies(response: NextResponse): void {
   response.cookies.delete(TOKEN_COOKIE);
   response.cookies.delete(USER_COOKIE);
+  response.cookies.delete(REFRESH_COOKIE);
   invalidateKamanUserCache();
 }
 

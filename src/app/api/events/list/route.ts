@@ -1,17 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
-import { pgDb, sqlText } from "@/lib/db";
-import { getKamanClient } from "@/lib/kaman";
-import { TABLES } from "@/lib/kdl";
+import { prisma, serialize, toDate, Prisma } from "@/lib/prisma";
 import { getToken, getCachedKamanUser } from "@/lib/auth";
 import { decodeJWT } from "@/util";
 
-const EVENTS_TABLE = TABLES.find((table) => table.table_name === "events");
+const ALLOWED_STATUSES = ["Active", "Upcoming", "Completed"];
+
+/** Parse a date filter param; an unparseable date fails the request as the SQL cast did. */
+function parseDateParam(value: string): Date {
+  const date = toDate(value);
+  if (!date) throw new Error(`invalid input syntax for type date: "${value}"`);
+  return date;
+}
 
 // GET: Retrieve paginated list of events
 export async function GET(request: NextRequest) {
   try {
-    console.log("\n================ GET EVENTS LIST API ================");
-
     /**
      * ============================================================
      * STEP 1: QUERY PARAMS
@@ -31,37 +34,14 @@ export async function GET(request: NextRequest) {
     const endDate = searchParams.get("endDate")?.trim() || null;
     const includePast = searchParams.get("includePast") === "true";
 
-    const ALLOWED_STATUSES = ["Active", "Upcoming", "Completed"];
     const status =
       statusParam && ALLOWED_STATUSES.includes(statusParam)
         ? statusParam
         : null;
 
-    console.log({
-      page,
-      limit,
-      offset,
-      search,
-      status,
-      eventName,
-      startDate,
-      endDate,
-      includePast,
-    });
-
     /**
      * ============================================================
-     * STEP 2: TABLE CONFIG
-     * ============================================================
-     */
-
-    const lakeName = process.env.KDL_LAKEHOUSE || "mazeevents";
-    const schema = EVENTS_TABLE?.schema_name || "main";
-    const table = EVENTS_TABLE?.table_name || "events";
-
-    /**
-     * ============================================================
-     * STEP 3: AUTH (OPTIONAL)
+     * STEP 2: AUTH (OPTIONAL)
      * ============================================================
      */
 
@@ -89,43 +69,22 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    console.log({ userId, effectiveRole });
-
-    const kaman = getKamanClient(token || undefined);
-
     /**
      * ============================================================
-     * STEP 4: SUBSCRIBER — FETCH SUBSCRIBED EVENT IDS FIRST
+     * STEP 3: SUBSCRIBER — FETCH SUBSCRIBED EVENT IDS FIRST
      * ============================================================
      */
 
     let subscriberEventIds: number[] | null = null;
 
     if (effectiveRole === "subscriber" && userId) {
-      const subscriberEventsSQL = `
-        SELECT DISTINCT event_id
-        FROM "${schema}"."user_events"
-        WHERE user_id = ${sqlText(userId)}
-      `;
+      const subscriptions = await prisma.user_events.findMany({
+        where: { user_id: String(userId) },
+        select: { event_id: true },
+        distinct: ["event_id"],
+      });
 
-      console.log(
-        "[Events List API] Fetching subscriber events with SQL:",
-        subscriberEventsSQL,
-      );
-
-      const subscriberEventsResult = await pgDb.executeSQL(
-        subscriberEventsSQL,
-        lakeName,
-      );
-
-      subscriberEventIds = (
-        (subscriberEventsResult?.data || []) as unknown[]
-      ).map((row) => Number((row as Record<string, unknown>).event_id));
-
-      console.log(
-        "[Events List API] Subscriber event IDs:",
-        subscriberEventIds,
-      );
+      subscriberEventIds = subscriptions.map((row) => row.event_id);
 
       // Subscriber has no subscribed events — return empty immediately
       if (subscriberEventIds.length === 0) {
@@ -147,104 +106,73 @@ export async function GET(request: NextRequest) {
 
     /**
      * ============================================================
-     * STEP 5: BUILD FILTERS
+     * STEP 4: BUILD FILTERS
      * ============================================================
      */
 
-    const filters: string[] = [];
+    const conditions: Prisma.eventsWhereInput[] = [];
 
     if (subscriberEventIds && subscriberEventIds.length > 0) {
-      filters.push(`e.id IN (${subscriberEventIds.join(", ")})`);
+      conditions.push({ id: { in: subscriberEventIds } });
     }
 
     if (search) {
-      const escaped = search.replace(/'/g, "''");
-      filters.push(
-        `(LOWER(e.name) LIKE LOWER('%${escaped}%') OR LOWER(COALESCE(e.location, '')) LIKE LOWER('%${escaped}%'))`,
-      );
+      conditions.push({
+        OR: [
+          { name: { contains: search, mode: "insensitive" } },
+          { location: { contains: search, mode: "insensitive" } },
+        ],
+      });
     }
 
     if (eventName) {
-      const escaped = eventName.replace(/'/g, "''");
-      filters.push(`LOWER(e.name) LIKE LOWER('%${escaped}%')`);
+      conditions.push({ name: { contains: eventName, mode: "insensitive" } });
     }
 
     if (status) {
-      filters.push(`e.status = '${status.replace(/'/g, "''")}'`);
+      conditions.push({ status });
     } else if (!includePast) {
-      filters.push(`e.status IN ('Active', 'Upcoming')`);
+      conditions.push({ status: { in: ["Active", "Upcoming"] } });
     }
 
     if (startDate && endDate) {
-      const escapedStart = startDate.replace(/'/g, "''");
-      const escapedEnd = endDate.replace(/'/g, "''");
-      filters.push(
-        `(e.start_date BETWEEN '${escapedStart}' AND '${escapedEnd}' OR e.end_date BETWEEN '${escapedStart}' AND '${escapedEnd}')`,
-      );
+      const range = { gte: parseDateParam(startDate), lte: parseDateParam(endDate) };
+      conditions.push({ OR: [{ start_date: range }, { end_date: range }] });
     }
 
-    const whereClause = filters.length
-      ? `WHERE ${filters.join(" AND ")}`
-      : "";
+    const where: Prisma.eventsWhereInput = { AND: conditions };
 
     /**
      * ============================================================
-     * STEP 6: QUERIES
+     * STEP 5: QUERIES
      * ============================================================
      */
 
-    const dataSQL = `
-      SELECT
-        e.id,
-        e.name,
-        e.description,
-        e.start_date,
-        e.end_date,
-        e.location,
-        e.sponsors_portal_link,
-        e.isFree,
-        e.status,
-        e.created_at
-      FROM "${schema}"."${table}" e
-      ${whereClause}
-      ORDER BY CAST(e.id AS INTEGER) DESC
-      LIMIT ${limit} OFFSET ${offset}
-    `;
-
-    const countSQL = `
-      SELECT COUNT(*) AS total
-      FROM "${schema}"."${table}" e
-      ${whereClause}
-    `;
-
-    console.log("[Events List API] Data SQL:", dataSQL);
-    console.log("[Events List API] Count SQL:", countSQL);
-
-    const [dataResult, countResult] = await Promise.all([
-      pgDb.executeSQL(dataSQL, lakeName),
-      pgDb.executeSQL(countSQL, lakeName),
+    const [events, total] = await Promise.all([
+      prisma.events.findMany({
+        where,
+        select: {
+          id: true,
+          name: true,
+          description: true,
+          start_date: true,
+          end_date: true,
+          location: true,
+          sponsors_portal_link: true,
+          isFree: true,
+          status: true,
+          created_at: true,
+        },
+        orderBy: [{ created_at: "desc" }, { id: "desc" }], // latest entry first
+        // Postgres rounded fractional LIMIT/OFFSET values; Prisma needs integers.
+        skip: Math.round(offset),
+        take: Math.round(limit),
+      }),
+      prisma.events.count({ where }),
     ]);
 
-    const total = Number((countResult?.data?.[0] as any)?.total || 0);
-
-    const events = ((dataResult?.data || []) as unknown[]).map((row) => {
-      const r = row as Record<string, unknown>;
-      return {
-        id: r.id,
-        name: r.name,
-        description: r.description,
-        start_date: r.start_date,
-        end_date: r.end_date,
-        location: r.location,
-        sponsors_portal_link: r.sponsors_portal_link,
-        isFree: r.isFree,
-        status: r.status,
-        created_at: r.created_at,
-      };
-    });
-
     return NextResponse.json({
-      data: events,
+      data: serialize(events),
       pagination: {
         page,
         limit,

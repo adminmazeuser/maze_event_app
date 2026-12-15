@@ -70,81 +70,6 @@ export async function POST(request: NextRequest) {
     // Real Kaman authentication using connector
     const kaman = getKamanClient(kamanToken);
     console.log(kaman, "==================kaman client.");
-    // Step 1: If no clientId provided, verify email to get organizations
-    // if (!clientId) {
-    //   try {
-    //     const verifyResult = await kaman.users.verifyEmail(email);
-    //       console.log("================verifyResult   ==================",verifyResult);
-    //     if (!verifyResult.exists) {
-    //       return NextResponse.json(
-    //         { error: "User not found" },
-    //         { status: 401 },
-    //       );
-    //     }
-
-    //     if (
-    //       verifyResult.organizations &&
-    //       verifyResult.organizations.length > 0
-    //     ) {
-    //       const mazeOrganization = verifyResult.organizations.find(
-    //         (org: any) => org.name === organizationName,
-    //       );
-    //       console.log("==============mazeOrganization", mazeOrganization);
-
-    //       if (!mazeOrganization) {
-    //         return NextResponse.json(
-    //           { error: "Maze Event organization not found" },
-    //           { status: 400 },
-    //         );
-    //       }
-
-    //       // If only one org, try to sign in directly
-    //       let signInResult;
-    //       try {
-    //         signInResult = await kaman.users.signIn({
-    //           email,
-    //           password,
-    //           clientId: mazeOrganization.id,
-    //         });
-    //       } catch (signInError) {
-    //         console.error("Sign in error:", signInError);
-    //         const { message, status } = extractKamanError(signInError);
-    //         return NextResponse.json({ error: message }, { status });
-    //       }
-
-    //       const token = getAccessToken(signInResult);
-
-    //       const user: User = {
-    //         id: String(signInResult.user.id),
-    //         email: signInResult.user.email,
-    //         name:
-    //           signInResult.user.name ||
-    //           signInResult.user.firstName ||
-    //           signInResult.user.email.split("@")[0],
-    //         roles: signInResult.user.roles || [],
-    //         companyId: String(
-    //           signInResult.organization?.id || verifyResult.organizations[0].id,
-    //         ),
-    //         companyName:
-    //           signInResult.organization?.name ||
-    //           verifyResult.organizations[0].name,
-    //       };
-
-    //       const response = NextResponse.json({
-    //         user,
-    //         message: "Login successful",
-    //       });
-    //       setAuthCookies(response, token, user);
-    //       return response;
-    //     }
-    //   } catch (error) {
-    //     console.error("Verify email error:", error);
-    //     const { message, status } = extractKamanError(error);
-    //     return NextResponse.json({ error: message }, { status });
-    //   }
-    // }
-
-    // Step 2: Sign in with clientId
     try {
       const rawBaseUrl = process.env.KAMAN_API_URL;
       const baseUrl = (
@@ -235,7 +160,8 @@ export async function POST(request: NextRequest) {
         user,
         message: "Login successful",
       });
-      setAuthCookies(response, token, user);
+      // Keep the refresh token so src/proxy.ts can renew the access token
+      setAuthCookies(response, token, user, data?.refreshToken);
       return response;
     } catch (error) {
       console.error("Sign in error:", error);

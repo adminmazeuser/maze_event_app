@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
-import { pgDelete, pgExecuteSQL, pgUpdate } from "@/lib/db";
-
+import { prisma, serialize } from "@/lib/prisma";
 import { getToken } from "@/lib/auth";
 
-const SCHEMA = "main";
-const TABLE = "tiers";
+const tierSelect = {
+  id: true,
+  tier_name: true,
+  monetary_value: true,
+  created_at: true,
+  updated_at: true,
+} as const;
 
 // PUT /api/tiers/:id — update tier_name and/or monetary_value
 export async function PUT(
@@ -30,33 +34,25 @@ export async function PUT(
       return NextResponse.json({ error: "Provide tier_name or monetary_value to update" }, { status: 400 });
     }
 
-    // Verify tier exists
-    const existing = await pgExecuteSQL<{ id: number }>(
-      token,
-      `SELECT id FROM "${SCHEMA}"."${TABLE}" WHERE id = ${numId} LIMIT 1`,
-    );
-    if (existing.data.length === 0) {
+    const data: { updated_at: Date; tier_name?: string; monetary_value?: number } = {
+      updated_at: new Date(),
+    };
+    if (tier_name && typeof tier_name === "string" && tier_name.trim()) {
+      data.tier_name = tier_name.trim();
+    }
+    if (monetary_value !== undefined && !isNaN(Number(monetary_value))) {
+      data.monetary_value = Number(monetary_value);
+    }
+
+    // updateMany returns a count instead of throwing when the id is missing
+    const { count } = await prisma.tiers.updateMany({ where: { id: numId }, data });
+    if (count === 0) {
       return NextResponse.json({ error: "Tier not found" }, { status: 404 });
     }
 
-    const updates: Record<string, string | number> = {
-      updated_at: new Date().toISOString(),
-    };
-    if (tier_name && typeof tier_name === "string" && tier_name.trim()) {
-      updates.tier_name = tier_name.trim();
-    }
-    if (monetary_value !== undefined && !isNaN(Number(monetary_value))) {
-      updates.monetary_value = Number(monetary_value);
-    }
+    const updated = await prisma.tiers.findUnique({ where: { id: numId }, select: tierSelect });
 
-    await pgUpdate(token, TABLE, updates, `id = ${numId}`, SCHEMA);
-
-    const updated = await pgExecuteSQL(
-      token,
-      `SELECT id, tier_name, monetary_value, created_at, updated_at FROM "${SCHEMA}"."${TABLE}" WHERE id = ${numId} LIMIT 1`,
-    );
-
-    return NextResponse.json({ data: updated.data[0] ?? null });
+    return NextResponse.json({ data: serialize(updated) });
   } catch (error) {
     console.error("[Tiers PUT] Error:", error);
     return NextResponse.json({ error: "Failed to update tier" }, { status: 500 });
@@ -80,20 +76,17 @@ export async function DELETE(
       return NextResponse.json({ error: "Invalid tier id" }, { status: 400 });
     }
 
-    // Verify tier exists
-    const existing = await pgExecuteSQL<{ id: number }>(
-      token,
-      `SELECT id FROM "${SCHEMA}"."${TABLE}" WHERE id = ${numId} LIMIT 1`,
-    );
-    if (existing.data.length === 0) {
+    // Delete the mappings and the tier together, or neither
+    const deleted = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.tiers.deleteMany({ where: { id: numId } });
+      if (count === 0) return false;
+      await tx.mapping_tier_name.deleteMany({ where: { tier_id: numId } });
+      return true;
+    });
+
+    if (!deleted) {
       return NextResponse.json({ error: "Tier not found" }, { status: 404 });
     }
-
-    // Delete dependent mapping_tier_name mappings first
-    await pgDelete(token, "mapping_tier_name", `tier_id = ${numId}`, SCHEMA);
-
-    // Delete the tier
-    await pgDelete(token, TABLE, `id = ${numId}`, SCHEMA);
 
     return NextResponse.json({ success: true });
   } catch (error) {

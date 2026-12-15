@@ -1,11 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { pgDb } from "@/lib/db";
-import { getKamanClient } from "@/lib/kaman";
+import { prisma, serialize } from "@/lib/prisma";
 import { getToken } from "@/lib/auth";
-import { TABLES } from "@/lib/kdl";
 
-const SCRAPE_LOGS_TABLE = TABLES.find((t) => t.table_name === "scrape_logs");
-const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
+const INT4_MAX = 2147483647;
 
 export async function GET(request: NextRequest) {
   try {
@@ -20,34 +17,44 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
-    const kaman = getKamanClient(token);
-    const where = eventId ? `event_id = ${eventId}` : undefined;
-
     let data: any[] = [];
     let total = 0;
     try {
-      const result = await pgDb.query({
-        lakeName: KDL_LAKEHOUSE,
-        schemaName: SCRAPE_LOGS_TABLE?.schema_name || "main",
-        tableName: SCRAPE_LOGS_TABLE?.table_name || "scrape_logs",
-        where,
-        orderBy: "scraped_at DESC",
-        limit,
-        offset,
-      });
-      data = result.data || [];
+      // Invalid paging / event_id made the old SQL fail → empty result
+      const eventIdNum = eventId ? Number(eventId) : undefined;
+      if (
+        Number.isNaN(limit) ||
+        Number.isNaN(offset) ||
+        limit < 0 ||
+        offset < 0 ||
+        (eventIdNum !== undefined && !Number.isFinite(eventIdNum))
+      ) {
+        throw new Error("Invalid page, limit or event_id");
+      }
+      // A non-integer / out-of-range event_id matches no rows
+      const where =
+        eventIdNum === undefined
+          ? {}
+          : Number.isInteger(eventIdNum) && Math.abs(eventIdNum) <= INT4_MAX
+            ? { event_id: eventIdNum }
+            : { id: { in: [] as number[] } };
 
-      const totalResult = await pgDb.query({
-        lakeName: KDL_LAKEHOUSE,
-        schemaName: SCRAPE_LOGS_TABLE?.schema_name || "main",
-        tableName: SCRAPE_LOGS_TABLE?.table_name || "scrape_logs",
-        columns: ["COUNT(*) AS total"],
-        where,
-      });
-      total = Number((totalResult.data?.[0] as any)?.total || 0);
+      const [rows, count] = await Promise.allSettled([
+        prisma.scrape_logs.findMany({
+          where,
+          orderBy: { scraped_at: "desc" },
+          take: limit,
+          skip: offset,
+        }),
+        prisma.scrape_logs.count({ where }),
+      ]);
+      if (rows.status === "rejected") throw rows.reason;
+      // Full rows (old `SELECT *`): keep the __kaman_id column name
+      data = serialize(rows.value.map(({ kaman_id, ...rest }) => ({ ...rest, __kaman_id: kaman_id })));
+      if (count.status === "rejected") throw count.reason;
+      total = count.value;
     } catch (queryError: any) {
-      // Table may not exist yet — return empty
-      console.log("Scrape logs query failed (table may not exist):", queryError?.message);
+      console.error("Scrape logs query failed:", queryError?.message);
     }
 
     return NextResponse.json({

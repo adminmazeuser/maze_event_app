@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -99,6 +99,11 @@ const statusColors: Record<string, string> = {
   Free: "bg-green-100 text-green-800 border-green-200",
 };
 
+// After creating an event with a sponsors link, the server scrapes it in the
+// background. Poll for its first scrape log, then refresh just that row.
+const AUTO_SCRAPE_POLL_MS = 5_000;
+const AUTO_SCRAPE_TIMEOUT_MS = 6 * 60 * 1000;
+
 const createEvent = async (eventData: any) => {
   const response = await fetchWithAuth("/api/events", {
     method: "POST",
@@ -193,6 +198,73 @@ function getEventField(evt: AdminEvent, field: string): string {
 
 export function AdminEventsView() {
   const queryClient = useQueryClient();
+
+  // Events whose background scrape (started on create) hasn't finished yet
+  const [autoScrapingIds, setAutoScrapingIds] = useState<Set<string>>(new Set());
+  const autoScrapeTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const timers = autoScrapeTimers.current;
+    return () => timers.forEach(clearTimeout);
+  }, []);
+
+  /** Re-fetch one event and replace it in the cached table pages. */
+  const refreshEventRow = async (eventId: string | number) => {
+    const res = await fetchWithAuth(
+      `/api/events?eventIds=${eventId}&includePast=true&role=admin&page=1&limit=1`,
+    );
+    if (!res.ok) return;
+    const fresh: AdminEvent | undefined = (await res.json())?.data?.[0];
+    if (!fresh) return;
+    queryClient.setQueriesData<any>({ queryKey: ["admin-events"] }, (old: any) =>
+      Array.isArray(old?.data)
+        ? {
+            ...old,
+            data: old.data.map((e: AdminEvent) =>
+              String(e.id) === String(fresh.id) ? { ...e, ...fresh } : e,
+            ),
+          }
+        : old,
+    );
+  };
+
+  /** Wait for the new event's background scrape, then refresh its row. */
+  const watchAutoScrape = (eventId: string | number) => {
+    const key = String(eventId);
+    const startedAt = Date.now();
+    const setWatching = (on: boolean) =>
+      setAutoScrapingIds((prev) => {
+        const next = new Set(prev);
+        if (on) next.add(key);
+        else next.delete(key);
+        return next;
+      });
+
+    const schedule = () => {
+      const timer = setTimeout(async () => {
+        autoScrapeTimers.current.delete(timer);
+        try {
+          const res = await fetchWithAuth(`/api/scrape-logs?event_id=${eventId}&limit=1`);
+          const logs = res.ok ? await res.json() : null;
+          if (logs?.data?.length) {
+            await refreshEventRow(eventId);
+            setWatching(false);
+            return;
+          }
+        } catch {
+          // network hiccup or logged out: try again / give up below
+        }
+        if (Date.now() - startedAt >= AUTO_SCRAPE_TIMEOUT_MS) {
+          setWatching(false);
+          return;
+        }
+        schedule();
+      }, AUTO_SCRAPE_POLL_MS);
+      autoScrapeTimers.current.add(timer);
+    };
+
+    setWatching(true);
+    schedule();
+  };
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(DEFAULT_PAGE_SIZE);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -234,7 +306,10 @@ export function AdminEventsView() {
         role: "admin",
       });
       if (debouncedSearch) params.set("search", debouncedSearch);
+      // "All" = every event (Upcoming, Active and Completed), newest first;
+      // otherwise only the chosen status
       if (filterStatus !== "all") params.set("status", filterStatus);
+      else params.set("includePast", "true");
       const res = await fetchWithAuth(`/api/events?${params.toString()}`);
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -387,6 +462,11 @@ export function AdminEventsView() {
         }
 
         toast.success("Event created successfully");
+
+        // The server is scraping the new event's sponsors in the background
+        if (result?.scrapeQueued && result?.valueData?.id) {
+          watchAutoScrape(result.valueData.id);
+        }
       }
       await invalidateEvents();
     } catch (error: any) {
@@ -511,6 +591,7 @@ export function AdminEventsView() {
                 filteredEvents.map((evt, index) => {
                   const count = evt.sponsors?.length ?? 0;
                   const isScraping = scrapingEventId === evt.id;
+                  const isAutoScraping = autoScrapingIds.has(String(evt.id));
                   const portalLink = getEventField(evt, "sponsorsPortalLink");
 
                   return (
@@ -567,8 +648,17 @@ export function AdminEventsView() {
                           className="gap-1 text-primary"
                           onClick={() => openSheet(evt)}
                         >
-                          <Eye className="h-3.5 w-3.5" />
-                          {count} sponsors
+                          {isAutoScraping ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              Scraping…
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="h-3.5 w-3.5" />
+                              {count} sponsors
+                            </>
+                          )}
                         </Button>
                       </TableCell>
 

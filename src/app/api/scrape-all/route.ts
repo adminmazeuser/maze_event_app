@@ -1,9 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { pgDb } from "@/lib/db";
+import { prisma, serialize } from "@/lib/prisma";
 import { getToken } from "@/lib/auth";
-import { getKamanClient } from "@/lib/kaman";
-
-const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 
 interface ScrapeSummary {
   eventId: string | number;
@@ -25,19 +22,16 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
-    console.log(`[ScrapeAll] === START === lakehouse=${KDL_LAKEHOUSE}`);
+    console.log(`[ScrapeAll] === START ===`);
 
-    const kaman = getKamanClient(token);
-
-    // Fetch all events
-    console.log(`[ScrapeAll] Fetching all events...`);
-    const eventsResult = await pgDb.query({
-      lakeName: KDL_LAKEHOUSE,
-      schemaName: "main",
-      tableName: "events",
-    });
-
-    const allEvents: any[] = eventsResult.data || [];
+    // Fetch all events (end_date serialized as "YYYY-MM-DD", as before)
+    const allEvents = serialize<
+      { id: number; name: string; end_date: string; sponsors_portal_link: string | null }[]
+    >(
+      await prisma.events.findMany({
+        select: { id: true, name: true, end_date: true, sponsors_portal_link: true },
+      }),
+    );
     console.log(`[ScrapeAll] Found ${allEvents.length} total events`);
 
     const today = new Date();

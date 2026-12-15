@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { pgCreateTable, pgDb, pgInsertRows, pgTableExists, pgUpdateRows } from "@/lib/db";
-import { getKamanClient } from "@/lib/kaman";
+import type { sponsors } from "@prisma/client";
+import { prisma, Prisma, createWithNextId, nextId, isUniqueViolation, serialize } from "@/lib/prisma";
 import { getToken } from "@/lib/auth";
 import { runAgentWithUiTool, type AgentUiTool } from "@/lib/kamanAgent";
-import { TABLES } from "@/lib/kdl";
 
-const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 const SCRAPE_EXPERT_ID = process.env.SCRAPE_EXPERT_ID || "8ebbe405-28b4-4379-9e6a-d74b98df1cbf";
 
 interface ExtractedSponsor {
@@ -15,44 +13,42 @@ interface ExtractedSponsor {
   website_url?: string;
 }
 
-interface ExistingSponsor {
-  id: number;
-  event_id: number;
-  name: string;
-  tier: string | null;
-  logo_url: string | null;
-  website_url: string | null;
-  changed: boolean;
-  created_at?: string;
-  updated_at?: string;
-}
-
 // uiTool definition for structured sponsor extraction results
 const SPONSOR_EXTRACTION_TOOL: AgentUiTool = {
   name: "return_sponsors",
   description:
-    "Return the extracted sponsor/partner data as a structured list. Call this tool with the sponsors you found on the page.",
+    "Return the sponsors extracted from the page as a structured list. Each sponsor has exactly four fields: name, tier, logo_url, website_url. Include actual sponsors only (no partner-only organizations). Always call this tool once extraction is finished, with an empty sponsors array if none were found.",
   inputSchema: {
     type: "object",
     required: ["sponsors"],
+    additionalProperties: false,
     properties: {
       sponsors: {
         type: "array",
-        description: "Array of sponsor objects extracted from the page",
+        description: "Sponsors found on the page, each listed once",
         items: {
           type: "object",
-          required: ["name"],
+          required: ["name", "tier", "logo_url", "website_url"],
+          additionalProperties: false,
           properties: {
-            name: { type: "string", description: "Sponsor/partner company name" },
+            name: {
+              type: "string",
+              description: "Sponsor company/organization name exactly as shown on the page",
+            },
             tier: {
               type: "string",
               description:
-                "Sponsorship tier (Gold, Silver, Bronze, Platinum, Diamond, Partner, etc.) or null if not specified",
+                'Sponsor classification shown on the page, without the word "Sponsors" (e.g. "Official Sponsors" → "Official", "Gold Sponsors" → "Gold", "Title Sponsor" → "Title"). Use an explicitly stated tier first, otherwise derive it from the sponsor section heading. Empty string if the page gives no classification.',
             },
-            logo_url: { type: "string", description: "URL to the sponsor logo image if found" },
+            logo_url: {
+              type: "string",
+              description:
+                "Absolute URL of the sponsor logo image (resolve relative paths against the event website's domain). Empty string if none.",
+            },
             website_url: {
               type: "string",
-              description: "URL to the sponsor website if linked on the page",
+              description:
+                "Sponsor website URL, only if the page actually links to it. Empty string if there is no link.",
             },
           },
         },
@@ -61,47 +57,78 @@ const SPONSOR_EXTRACTION_TOOL: AgentUiTool = {
   },
 };
 
-const EXTRACTION_PROMPT = `Extract all sponsor/partner information from the following page.
+const EXTRACTION_PROMPT = `Extract all sponsors from the following event page.
 
 URL: {URL}
 
-IMPORTANT INSTRUCTIONS:
+You are an automated system with NO human in the loop. Do NOT ask questions or wait for confirmation. The URL already points to the sponsors page, so avoid unnecessary navigation.
 
-- You are an automated system with NO human in the loop. Do NOT ask questions or wait for confirmation.
-- The provided URL already points directly to the sponsors/partners page, so avoid unnecessary navigation unless required for extraction.
-- Always start with the tools available to you. If extraction is incomplete or blocked, fall back to Jina AI:https://r.jina.ai/<url>
--- Do NOT retry excessively. If the page fails to load after 4 attempts, stop and return an empty array. Fail fast — do not keep trying different approaches if the page is not accessible.
-- Continue extracting even if content is partial or imperfect. Prefer partial extraction over empty results.
-- When sponsors are identified, also inspect nearby links, logos, and surrounding structure to resolve official sponsor URLs whenever possible.
-- Once extraction is complete, call the return_sponsors tool with the structured results.
-- If no sponsors are found or the page cannot be loaded, call the return_sponsors tool with an empty array.`;
-/**
- * Helper: format a value for SQL
- */
-function sqlVal(val: any): string {
-  if (val === null || val === undefined) return "NULL";
-  if (typeof val === "boolean") return val ? "true" : "false";
-  if (typeof val === "number") return String(val);
-  return `'${String(val).replace(/'/g, "''")}'`;
+HOW TO READ THE PAGE
+1. Jina AI first: fetch https://r.jina.ai/ followed by the URL above (e.g. https://r.jina.ai/https://example.com/sponsors) with fetchFromInternet (or curl).
+2. Start extracting sponsors as soon as the content arrives. Do not wait to iterate over the whole page before processing sponsors, but keep scanning the entire content for further sponsors and tier sections.
+3. Only if Jina fails completely, fall back to the vm_browser tools.
+4. Do not retry excessively: if the page still cannot be loaded after 4 attempts in total, stop and return an empty array.
+5. If the page is blocked or only partly rendered, still extract whatever sponsor information is available. Partial results are better than none.
+
+WHAT TO EXTRACT
+For each sponsor return exactly these four fields:
+- name: the sponsor's name as shown.
+- tier: the sponsor classification displayed on the website, without the word "Sponsors". Examples:
+    "Official Sponsors" → "Official"
+    "Gold Sponsors" → "Gold"
+    "Silver Sponsors" → "Silver"
+    "Bronze Sponsors" → "Bronze"
+    "Platinum Sponsors" → "Platinum"
+    "Diamond Sponsors" → "Diamond"
+    "Conference Sponsors" → "Conference"
+    "Summit Sponsors" → "Summit"
+    "Title Sponsors" / "Title Sponsor" → "Title"
+- logo_url: absolute URL of the logo image. Resolve relative URLs (e.g. "/img/logo.png") against the original website's domain.
+- website_url: only when the page actually links to the sponsor's site. Otherwise an empty string.
+
+TIER RULES
+- Use the classification exactly as the website shows it.
+- If a tier is stated explicitly for a sponsor, that takes priority over the section heading.
+- If only a section heading exists, derive the tier from that heading.
+- Never leave tier empty when a clear sponsor classification is shown.
+- Never assign a tier from logo size, position or prominence.
+- Do not confuse advertised sponsorship packages (e.g. "Become a Gold Sponsor", package price lists) with tiers actually assigned to sponsors.
+- If there is no classification at all, use an empty string.
+
+WHO TO EXCLUDE
+Extract actual sponsors only. Do NOT include organizations listed only under partner sections, such as:
+Media Partners, Knowledge Partners, Strategic Partners, Academic Partners, Technology Partners, Community Partners, Event Partners, Supporting Partners (or any other "... Partners" section).
+If an organization appears in both a sponsor section and a partner section, include it once, with its sponsor tier.
+
+GENERAL
+- List each sponsor once (no duplicates).
+- Never invent names, tiers, logos or links. Use an empty string for anything not on the page.
+- Always finish by calling the return_sponsors tool, even if the sponsors array is empty (no sponsors found or the page could not be loaded).`;
+
+const INT4_MAX = 2147483647;
+
+type NewSponsor = Omit<Prisma.sponsorsCreateManyInput, "id">;
+
+/** Sponsors are returned as full rows (old `SELECT *`), so keep the __kaman_id column name. */
+function sponsorsJson(rows: sponsors[]) {
+  return serialize(rows.map(({ kaman_id, ...rest }) => ({ ...rest, __kaman_id: kaman_id })));
 }
 
-/**
- * Helper: run a KDL row write (insert/update). The v1 query-sql endpoint is
- * read-only, so writes go through the rows endpoints instead of SQL.
- */
-async function execWrite(label: string, write: () => Promise<unknown>): Promise<boolean> {
-  try {
-    console.log(`[Scrape:WRITE] ${label}`);
-    await write();
-    console.log(`[Scrape:WRITE] OK`);
-    return true;
-  } catch (error: any) {
-    console.error(`[Scrape:WRITE] FAILED:`, {
-      status: error?.status,
-      statusText: error?.statusText,
-      message: error?.message,
-    });
-    return false;
+/** Insert new sponsors with consecutive ids (MAX(id)+1…), retrying if another request took them. */
+async function insertSponsors(rows: NewSponsor[], attempts = 5): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await prisma.$transaction(async (tx) => {
+        const firstId = await nextId(tx.sponsors);
+        await tx.sponsors.createMany({
+          data: rows.map((row, i) => ({ ...row, id: firstId + i })),
+        });
+      });
+      return;
+    } catch (error) {
+      if (attempt < attempts && isUniqueViolation(error)) continue;
+      throw error;
+    }
   }
 }
 
@@ -131,41 +158,32 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // =====================================================
-    // INITIAL SETUP
-    // =====================================================
-    const baseUrl = process.env.KAMAN_API_URL || "https://app32.kaman.ai";
+    const eventId = Number(event_id);
+    if (!Number.isFinite(eventId)) {
+      throw new Error(`Invalid event_id: ${event_id}`);
+    }
+    // A non-integer / out-of-range id matches no row (as `id = <n>` did in SQL)
+    const validEventId = Number.isInteger(eventId) && Math.abs(eventId) <= INT4_MAX;
 
     console.log(`[Scrape] === START === event_id=${event_id}`);
 
-    // Reuse single Kaman instance
-    const kaman = getKamanClient(token);
-
-
-    console.log("=================Kaman Details===============");
-    console.log(kaman, "=================kaman");
-    console.log("=================Kaman Details===============");
-
     // =====================================================
-    // FETCH EVENT
+    // FETCH EVENT + EXISTING SPONSORS
     // =====================================================
-    const eventResult = await pgDb.query({
-      lakeName: KDL_LAKEHOUSE,
-      schemaName: "main",
-      tableName: "events",
-      where: `id = ${Number(event_id)}`,
-    });
+    const [event, existingSponsors] = await Promise.all([
+      validEventId
+        ? prisma.events.findUnique({
+            where: { id: eventId },
+            select: { name: true, sponsors_portal_link: true },
+          })
+        : null,
+      validEventId ? prisma.sponsors.findMany({ where: { event_id: eventId } }) : [],
+    ]);
 
-console.log("=================Event Details===============");
-    console.log(eventResult, "=================Event Details===============");
-    console.log("=================Event Details===============");
-    
     // Event not found
-    if (!eventResult.data || eventResult.data.length === 0) {
+    if (!event) {
       return NextResponse.json({ error: "Event not found" }, { status: 404 });
     }
-
-    const event = eventResult.data[0] as any;
 
     // Sponsor page URL
     const sponsorUrl = event.sponsors_portal_link;
@@ -182,42 +200,6 @@ console.log("=================Event Details===============");
       );
     }
 
-    // =====================================================
-    // ENSURE REQUIRED TABLES EXIST
-    // =====================================================
-    for (const tableName of ["sponsors", "scrape_logs"]) {
-      const exists = await pgTableExists(token, "main", tableName);
-
-      console.log(`[Scrape] Table ${tableName} exists=${exists}`);
-
-      // Create table if missing
-      if (!exists) {
-        const tableDef = TABLES.find((t) => t.table_name === tableName);
-
-        if (tableDef) {
-          await pgCreateTable(token, tableDef);
-
-          console.log(`[Scrape] Created table=${tableName}`);
-        }
-      }
-    }
-
-    // =====================================================
-    // FETCH EXISTING SPONSORS
-    // =====================================================
-    const existingResult = await pgDb.query({
-      lakeName: KDL_LAKEHOUSE,
-      schemaName: "main",
-      tableName: "sponsors",
-      where: `event_id = ${Number(event_id)}`,
-    });
-
-    const existingSponsors: ExistingSponsor[] = Array.isArray(
-      existingResult.data,
-    )
-      ? (existingResult.data as unknown as ExistingSponsor[])
-      : [];
-
     console.log(`[Scrape] Existing sponsors=${existingSponsors.length}`);
 
     // =====================================================
@@ -227,24 +209,16 @@ console.log("=================Event Details===============");
     //  const extractedSponsors = sponsorsData.sponsors;
     console.log(`[Scrape] Extracted sponsors=${extractedSponsors.length}`);
 
-    const now = new Date().toISOString();
+    const now = new Date();
 
     // =====================================================
     // NO SPONSORS FOUND
     // =====================================================
     if (extractedSponsors.length === 0) {
-      await saveScrapeLog(
-        kaman,
-        token,
-        event_id,
-        now,
-        false,
-        "No sponsors found on page",
-        0,
-      );
+      await saveScrapeLog(eventId, now, false, "No sponsors found on page", 0);
 
       return NextResponse.json({
-        sponsors: existingSponsors,
+        sponsors: sponsorsJson(existingSponsors),
         changes: {
           added: 0,
           modified: 0,
@@ -254,92 +228,25 @@ console.log("=================Event Details===============");
     }
 
     // =====================================================
-    // PREPARE EXISTING SPONSOR MAP
+    // PLAN WRITES FOR EACH SCRAPED SPONSOR
     // =====================================================
     const existingByName = new Map(
       existingSponsors.map((s) => [s.name.toLowerCase(), s]),
     );
-    console.log("==============existingByName Map==============");
-    console.log(existingByName);
-    console.log("==============existingByName Map==============");
 
-    
+    const toInsert: NewSponsor[] = [];
+    // Updates and changed-flag resets, in scrape order
+    const updates: { name: string; id: number; reset: boolean; data: Prisma.sponsorsUpdateManyMutationInput }[] = [];
+    let unchangedCount = 0;
 
-    // =====================================================
-    // CHANGE TRACKING
-    // =====================================================
-    let addedCount = 0;
-    let modifiedCount = 0;
-
-    const addedNames: string[] = [];
-    const modifiedNames: string[] = [];
-
-    // =====================================================
-    // GET NEXT SPONSOR ID
-    // =====================================================
-    let nextId = 1;
-
-    try {
-      const lastRow = await pgDb.query({
-        lakeName: KDL_LAKEHOUSE,
-        schemaName: "main",
-        tableName: "sponsors",
-        orderBy: "id DESC",
-        limit: 1,
-      });
-
-      if (lastRow.data && lastRow.data.length > 0) {
-        const lastId = Number((lastRow.data[0] as any)?.id || 0);
-
-        nextId = lastId + 1;
-      }
-    } catch {
-      console.log(`[Scrape] Failed getting last sponsor ID`);
-    }
-
-    console.log(`[Scrape] Starting sponsor ID=${nextId}`);
-
-    // =====================================================
-    // PROCESS EACH SCRAPED SPONSOR
-    // =====================================================
-    let processedCount = 0;
-    console.log("Extract Spondor :length", extractedSponsors.length);
-    for (let i = 0; i < extractedSponsors.length; i++) {
-      const sp = extractedSponsors[i];
-      console.log("==================SP",sp);
+    for (const sp of extractedSponsors) {
       // Find existing sponsor by name
       const existing = existingByName.get(sp.name.toLowerCase());
 
-      // Is this a new sponsor?
-      const isNew = !existing;
-
-      // =================================================
-      // CHECK WHETHER DATA CHANGED
-      // =================================================
-      const hasChanges = existing
-        ? (sp.tier || null) !== (existing.tier || null) ||
-          (sp.logo_url || null) !== (existing.logo_url || null) ||
-          (sp.website_url || null) !== (existing.website_url || null)
-        : true;
-
-      console.log(
-        `[Scrape] [${i + 1}/${
-          extractedSponsors.length
-        }] ${isNew ? "NEW" : "EXISTING"} "${sp.name}" | changed=${hasChanges}`,
-      );
-
-      // =================================================
       // NEW SPONSOR → INSERT
-      // =================================================
-      if (isNew) {
-        console.log(
-          "========================NEW SPONSOR → INSERT========================",
-        );
-        const sponsorId = nextId++;
-
-        const sponsorRow = {
-          id: sponsorId,
-          event_id,
+      if (!existing) {
+        toInsert.push({
+          event_id: eventId,
           name: sp.name,
           logo_url: sp.logo_url || null,
           tier: sp.tier || null,
@@ -347,92 +254,82 @@ console.log("=================Event Details===============");
           changed: false,
           created_at: now,
           updated_at: now,
-        };
-        console.log("================insert sponsor=======================");
-        console.log(sponsorRow);
-        console.log("================insert sponsor=======================");
-
-        const ok = await execWrite(`INSERT sponsors "${sp.name}"`, () =>
-          pgInsertRows(token, KDL_LAKEHOUSE, "main", "sponsors", [sponsorRow]),
-        );
-
-        if (ok) {
-          processedCount++;
-
-          addedCount++;
-
-          addedNames.push(sp.name);
-
-          console.log(`[Scrape] Inserted NEW sponsor="${sp.name}"`);
-        }
-
+        });
         continue;
       }
 
-      // =================================================
-      // EXISTING + DATA CHANGED
-      // =================================================
+      const hasChanges =
+        (sp.tier || null) !== (existing.tier || null) ||
+        (sp.logo_url || null) !== (existing.logo_url || null) ||
+        (sp.website_url || null) !== (existing.website_url || null);
+
+      // EXISTING + DATA CHANGED → UPDATE
       if (hasChanges) {
-        console.log(
-          "===================change in existing sponsors data=======================",
-        );
-        const ok = await execWrite(`UPDATE sponsors "${sp.name}"`, () =>
-          pgUpdateRows(
-            token,
-            KDL_LAKEHOUSE,
-            "main",
-            "sponsors",
-            {
-              logo_url: sp.logo_url || null,
-              tier: sp.tier || null,
-              website_url: sp.website_url || null,
-              changed: true,
-              updated_at: now,
-            },
-            `id = ${sqlVal(existing.id)} AND event_id = ${sqlVal(event_id)}`,
-          ),
-        );
-
-        if (ok) {
-          processedCount++;
-
-          modifiedCount++;
-
-          modifiedNames.push(sp.name);
-
-          console.log(`[Scrape] Updated sponsor="${sp.name}" | changed=true`);
-        }
-
+        updates.push({
+          name: sp.name,
+          id: existing.id,
+          reset: false,
+          data: {
+            logo_url: sp.logo_url || null,
+            tier: sp.tier || null,
+            website_url: sp.website_url || null,
+            changed: true,
+            updated_at: now,
+          },
+        });
         continue;
       }
 
-      // =================================================
-      // EXISTING + NO DATA CHANGES
-      // =================================================
-      if (!hasChanges) {
-        console.log(
-          "======================Not changeed in data only change to false",
-        );
-        // If previous changed=true
-        // reset it back to false
-        if (existing.changed === true) {
-          await execWrite(`RESET changed sponsors "${sp.name}"`, () =>
-            pgUpdateRows(
-              token,
-              KDL_LAKEHOUSE,
-              "main",
-              "sponsors",
-              { changed: false, updated_at: now },
-              `id = ${sqlVal(existing.id)} AND event_id = ${sqlVal(event_id)}`,
-            ),
-          );
-
-          console.log(`[Scrape] Reset changed=false for "${sp.name}"`);
-        }
-
-        processedCount++;
+      // EXISTING + NO DATA CHANGES → reset a previous changed=true back to false
+      if (existing.changed === true) {
+        updates.push({
+          name: sp.name,
+          id: existing.id,
+          reset: true,
+          data: { changed: false, updated_at: now },
+        });
       }
+      unchangedCount++;
     }
+
+    // =====================================================
+    // WRITE: bulk insert new sponsors, batched updates
+    // =====================================================
+    const [insertOk, updateOk] = await Promise.all([
+      toInsert.length === 0
+        ? true
+        : insertSponsors(toInsert).then(
+            () => true,
+            (error: any) => {
+              console.error(`[Scrape] Failed to insert new sponsors:`, error?.message);
+              return false;
+            },
+          ),
+      updates.length === 0
+        ? true
+        : prisma
+            .$transaction(
+              updates.map((u) =>
+                prisma.sponsors.updateMany({
+                  where: { id: u.id, event_id: eventId },
+                  data: u.data,
+                }),
+              ),
+            )
+            .then(
+              () => true,
+              (error: any) => {
+                console.error(`[Scrape] Failed to update sponsors:`, error?.message);
+                return false;
+              },
+            ),
+    ]);
+
+    const addedNames = insertOk ? toInsert.map((s) => s.name) : [];
+    const modifiedNames = updateOk ? updates.filter((u) => !u.reset).map((u) => u.name) : [];
+    const addedCount = addedNames.length;
+    const modifiedCount = modifiedNames.length;
+    const processedCount = addedCount + modifiedCount + unchangedCount;
 
     // =====================================================
     // FIND REMOVED SPONSORS
@@ -475,28 +372,15 @@ console.log("=================Event Details===============");
     console.log(`[Scrape] Summary=${summary}`);
 
     // =====================================================
-    // SAVE SCRAPE LOG
+    // SAVE SCRAPE LOG + FETCH FINAL SPONSOR LIST
     // =====================================================
-    await saveScrapeLog(
-      kaman,
-      token,
-      event_id,
-      now,
-      changesDetected,
-      summary,
-      extractedSponsors.length,
-    );
-
-    // =====================================================
-    // FETCH FINAL SPONSOR LIST
-    // =====================================================
-    const updatedResult = await pgDb.query({
-      lakeName: KDL_LAKEHOUSE,
-      schemaName: "main",
-      tableName: "sponsors",
-      where: `event_id = ${Number(event_id)}`,
-      orderBy: "name ASC",
-    });
+    const [, updatedSponsors] = await Promise.all([
+      saveScrapeLog(eventId, now, changesDetected, summary, extractedSponsors.length),
+      prisma.sponsors.findMany({
+        where: { event_id: eventId },
+        orderBy: { name: "asc" },
+      }),
+    ]);
 
     console.log(`[Scrape] DONE | processed=${processedCount}`);
 
@@ -504,7 +388,7 @@ console.log("=================Event Details===============");
     // FINAL RESPONSE
     // =====================================================
     return NextResponse.json({
-      sponsors: updatedResult.data || [],
+      sponsors: sponsorsJson(updatedSponsors),
 
       changes: {
         added: addedCount,
@@ -532,46 +416,29 @@ console.log("=================Event Details===============");
 }
 
 /**
- * Save a scrape log entry using the given kaman instance
+ * Save a scrape log entry (errors are logged, not thrown)
  */
 async function saveScrapeLog(
-  kaman: any,
-  token: string | undefined,
-  eventId: string | number,
-  scrapedAt: string,
+  eventId: number,
+  scrapedAt: Date,
   changesDetected: boolean,
   summary: string,
   sponsorsFound: number,
 ) {
   try {
-    let logId = 1;
-    try {
-      const lastLog = await pgDb.query({
-        lakeName: KDL_LAKEHOUSE,
-        schemaName: "main",
-        tableName: "scrape_logs",
-        orderBy: "id DESC",
-        limit: 1,
-      });
-      if (lastLog.data && lastLog.data.length > 0) {
-        logId = Number((lastLog.data[0] as any)?.id || 0) + 1;
-      }
-    } catch {
-      /* table may be empty */
-    }
-
-    console.log(`[Scrape] Saving scrape log id=${logId}...`);
-    await pgInsertRows(token, KDL_LAKEHOUSE, "main", "scrape_logs", [
-      {
-        id: logId,
-        event_id: Number(eventId),
-        scraped_at: scrapedAt,
-        changes_detected: changesDetected,
-        summary,
-        sponsors_found: sponsorsFound,
-      },
-    ]);
-    console.log(`[Scrape] Scrape log saved OK`);
+    await createWithNextId(prisma.scrape_logs, (id) =>
+      prisma.scrape_logs.create({
+        data: {
+          id,
+          event_id: eventId,
+          scraped_at: scrapedAt,
+          changes_detected: changesDetected,
+          summary,
+          sponsors_found: sponsorsFound,
+        },
+        select: { id: true },
+      }),
+    );
   } catch (error: any) {
     console.error(`[Scrape] Failed to save scrape log:`, error?.message);
   }
@@ -608,14 +475,44 @@ async function extractSponsorsViaAgent(
       return [];
     }
 
-    const extracted: ExtractedSponsor[] = sponsors
-      .filter((item: any) => item?.name && typeof item.name === "string")
-      .map((item: any) => ({
-        name: item.name.trim(),
-        tier: item.tier || null,
-        logo_url: item.logo_url || null,
-        website_url: item.website_url || null,
-      }));
+    // Map the four return_sponsors fields; "" / missing → undefined (stored as NULL)
+    const clean = (value: unknown) =>
+      typeof value === "string" && value.trim() ? value.trim() : undefined;
+
+    // Partner-only sections are excluded by the prompt; drop any that slip through
+    const isPartnerOnly = (tier?: string) =>
+      !!tier && /\bpartners?\b/i.test(tier) && !/\bsponsor/i.test(tier);
+
+    // Tiers are stored as their first word only:
+    // "Premium Sponsor (Annual Event 2026)" → "Premium", "Title Sponsor" → "Title"
+    const firstWord = (tier?: string) =>
+      tier?.split(/\s+/)[0].replace(/[^\p{L}\p{N}&+-]+$/u, "") || undefined;
+
+    const byName = new Map<string, ExtractedSponsor>();
+    for (const item of sponsors as any[]) {
+      const name = clean(item?.name);
+      if (!name) continue;
+      const rawTier = clean(item.tier);
+      if (isPartnerOnly(rawTier)) continue;
+      const sponsor: ExtractedSponsor = {
+        name,
+        tier: firstWord(rawTier),
+        logo_url: clean(item.logo_url),
+        website_url: clean(item.website_url),
+      };
+
+      // One entry per sponsor name; fill in any fields a duplicate adds
+      const key = name.toLowerCase();
+      const seen = byName.get(key);
+      if (!seen) {
+        byName.set(key, sponsor);
+      } else {
+        seen.tier ??= sponsor.tier;
+        seen.logo_url ??= sponsor.logo_url;
+        seen.website_url ??= sponsor.website_url;
+      }
+    }
+    const extracted = [...byName.values()];
 
     console.log(`[Scrape:Agent] Parsed ${extracted.length} sponsors`, extracted);
     return extracted;

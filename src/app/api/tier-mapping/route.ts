@@ -1,18 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
-import { pgCreateTable, pgDelete, pgExecuteSQL, pgGetLastInsertedRow, pgInsert, pgTableExists } from "@/lib/db";
-import { TABLES } from "@/lib/kdl";
+import { prisma, createWithNextId, equalsIgnoreCase, serialize } from "@/lib/prisma";
 import { getToken } from "@/lib/auth";
 
-const SCHEMA = "main";
-const TABLE = "mapping_tier_name";
-const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
-const TABLE_DEF = TABLES.find((t) => t.table_name === TABLE);
+type Mapping = { id: number; found_name: string; tier_id: number; created_at: Date };
 
-async function ensureTable(token: string) {
-  const exists = await pgTableExists(token, SCHEMA, TABLE);
-  if (!exists && TABLE_DEF) {
-    await pgCreateTable(token, TABLE_DEF);
-  }
+const mappingSelect = { id: true, found_name: true, tier_id: true, created_at: true } as const;
+
+/** Add tier_name / monetary_value to each mapping (LEFT JOIN tiers). */
+async function withTierInfo(mappings: Mapping[]) {
+  const tierIds = [...new Set(mappings.map((m) => m.tier_id))];
+  const tiers = tierIds.length
+    ? await prisma.tiers.findMany({
+        where: { id: { in: tierIds } },
+        select: { id: true, tier_name: true, monetary_value: true },
+      })
+    : [];
+  const tierById = new Map(tiers.map((t) => [t.id, t]));
+
+  return mappings.map((m) => {
+    const tier = tierById.get(m.tier_id);
+    return {
+      ...m,
+      tier_name: tier?.tier_name ?? null,
+      monetary_value: tier?.monetary_value ?? null,
+    };
+  });
 }
 
 // GET /api/tier-mapping — list all mapping_tier_name mappings joined with tiers
@@ -23,23 +35,12 @@ export async function GET() {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
-    await ensureTable(token);
+    const mappings = await prisma.mapping_tier_name.findMany({
+      select: mappingSelect,
+      orderBy: { id: "desc" },
+    });
 
-    const sql = `
-      SELECT
-        f.id,
-        f.found_name,
-        f.tier_id,
-        f.created_at,
-        t.tier_name,
-        t.monetary_value
-      FROM "${SCHEMA}"."${TABLE}" f
-      LEFT JOIN "${SCHEMA}"."tiers" t ON t.id = f.tier_id
-      ORDER BY f.id DESC
-    `;
-    const result = await pgExecuteSQL(token, sql);
-
-    return NextResponse.json({ data: result.data || [] });
+    return NextResponse.json({ data: serialize(await withTierInfo(mappings)) });
   } catch (error) {
     console.error("[TierMapping GET] Error:", error);
     return NextResponse.json({ error: "Failed to fetch tier mappings" }, { status: 500 });
@@ -65,51 +66,43 @@ export async function POST(request: NextRequest) {
     }
 
     const numTierId = Number(tier_id);
+    const name = found_name.trim();
 
-    // Verify the target tier exists
-    const tierCheck = await pgExecuteSQL<{ id: number }>(
-      token,
-      `SELECT id FROM "${SCHEMA}"."tiers" WHERE id = ${numTierId} LIMIT 1`,
-    );
-    if (tierCheck.data.length === 0) {
+    // Verify the target tier exists and the found_name isn't mapped yet
+    const [tier, duplicate] = await Promise.all([
+      prisma.tiers.findUnique({
+        where: { id: numTierId },
+        select: { id: true, tier_name: true, monetary_value: true },
+      }),
+      prisma.mapping_tier_name.findFirst({
+        where: { found_name: equalsIgnoreCase(name) },
+        select: { id: true },
+      }),
+    ]);
+    if (!tier) {
       return NextResponse.json({ error: `Tier with id ${numTierId} not found` }, { status: 404 });
     }
-
-    await ensureTable(token);
-
-    // Prevent duplicate found_name mapping
-    const dupCheck = await pgExecuteSQL<{ id: number }>(
-      token,
-      `SELECT id FROM "${SCHEMA}"."${TABLE}" WHERE LOWER(found_name) = LOWER('${found_name.trim().replace(/'/g, "''")}') LIMIT 1`,
-    );
-    if (dupCheck.data.length > 0) {
+    if (duplicate) {
       return NextResponse.json({ error: "A mapping for that found_name already exists" }, { status: 400 });
     }
 
-    const lastRow = await pgGetLastInsertedRow(token, KDL_LAKEHOUSE, TABLE, SCHEMA);
-    const lastId = Number((lastRow as Record<string, unknown>)?.id || 0);
-    const nextId = Number.isFinite(lastId) ? lastId + 1 : 1;
-    const now = new Date().toISOString();
-
-    const newMapping = {
-      id: nextId,
-      found_name: found_name.trim(),
-      tier_id: numTierId,
-      created_at: now,
-    };
-
-    await pgInsert(token, TABLE, [newMapping], SCHEMA);
-
-    // Fetch with joined tier info to return
-    const inserted = await pgExecuteSQL(
-      token,
-      `SELECT f.id, f.found_name, f.tier_id, f.created_at, t.tier_name, t.monetary_value
-       FROM "${SCHEMA}"."${TABLE}" f
-       LEFT JOIN "${SCHEMA}"."tiers" t ON t.id = f.tier_id
-       WHERE f.id = ${nextId} LIMIT 1`,
+    const mapping = await createWithNextId(prisma.mapping_tier_name, (id) =>
+      prisma.mapping_tier_name.create({
+        data: { id, found_name: name, tier_id: numTierId, created_at: new Date() },
+        select: mappingSelect,
+      }),
     );
 
-    return NextResponse.json({ data: inserted.data[0] ?? newMapping }, { status: 201 });
+    return NextResponse.json(
+      {
+        data: serialize({
+          ...mapping,
+          tier_name: tier.tier_name,
+          monetary_value: tier.monetary_value,
+        }),
+      },
+      { status: 201 },
+    );
   } catch (error) {
     console.error("[TierMapping POST] Error:", error);
     return NextResponse.json({ error: "Failed to create tier mapping" }, { status: 500 });
@@ -130,12 +123,9 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "found_name query param is required" }, { status: 400 });
     }
 
-    await pgDelete(
-      token,
-      TABLE,
-      `LOWER(found_name) = LOWER('${found_name.trim().replace(/'/g, "''")}')`,
-      SCHEMA,
-    );
+    await prisma.mapping_tier_name.deleteMany({
+      where: { found_name: equalsIgnoreCase(found_name.trim()) },
+    });
 
     return NextResponse.json({ success: true });
   } catch (error) {

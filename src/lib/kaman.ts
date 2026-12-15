@@ -179,7 +179,7 @@ function pgTable(schemaName: string | undefined, tableName: string): string {
 const pendingSyncs = new Map<string, ReturnType<typeof setTimeout>>();
 const SYNC_DEBOUNCE_MS = 2000;
 
-function requestLakeSync(
+export function requestLakeSync(
   token: string | undefined,
   lakeName: string,
   schemaName: string | undefined,

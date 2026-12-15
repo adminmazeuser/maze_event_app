@@ -1,14 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { pgCreateTable, pgDb, pgInsertRows, pgTableExists, pgUpdateRows } from "@/lib/db";
-import { getKamanClient } from "@/lib/kaman";
+import { prisma, isUniqueViolation, nextId } from "@/lib/prisma";
 import { getToken } from "@/lib/auth";
 import { runAgentWithUiTool, type AgentUiTool } from "@/lib/kamanAgent";
-import { TABLES } from "@/lib/kdl";
 
 // =====================================================
 // CONFIG
 // =====================================================
-const KDL_LAKEHOUSE = process.env.KDL_LAKEHOUSE || "mazeevents";
 const PROFILE_SCRAPE_EXPERT_ID =
   // process.env.SCRAPE_SPONSOR_PROFILE_ID || "942_0";
   process.env.SCRAPE_SPONSOR_PROFILE_ID || "fbdda242-9ff0-40cf-8ab8-56bdbbfbf3a3";
@@ -224,37 +221,16 @@ INSTRUCTIONS:
   -Use null for any missing field. Do not leave fields empty.
 `;
 // =====================================================
-// SQL HELPERS
+// DB WRITE HELPER
 // =====================================================
 
-/**
- * Format a value for inline SQL with proper single-quote escaping.
- */
-function sqlVal(val: unknown): string {
-  if (val === null || val === undefined) return "NULL";
-  if (typeof val === "boolean") return val ? "true" : "false";
-  if (typeof val === "number") return String(val);
-  const s = String(val);
-  if (s.length === 0) return "NULL";
-  return `'${s.replace(/'/g, "''")}'`;
-}
-
-/**
- * Run a KDL row write (insert/update). The v1 query-sql endpoint is
- * read-only, so writes go through the rows endpoints instead of SQL.
- */
+/** Run a write; log and return false on error (the old per-row write semantics). */
 async function execWrite(label: string, write: () => Promise<unknown>): Promise<boolean> {
   try {
-    console.log(`[ProfileScrape:WRITE] ${label}`);
     await write();
-    console.log(`[ProfileScrape:WRITE] OK`);
     return true;
   } catch (error: any) {
-    console.error(`[ProfileScrape:WRITE] FAILED`, {
-      status: error?.status,
-      statusText: error?.statusText,
-      message: error?.message,
-    });
+    console.error(`[ProfileScrape:WRITE] FAILED ${label}`, { message: error?.message });
     return false;
   }
 }
@@ -332,8 +308,15 @@ async function extractProfileViaAgent(
 }
 
 // =====================================================
-// READ HELPER — FETCH EXISTING PROFILE BY SPONSOR_ID
+// READ HELPERS
 // =====================================================
+
+const INT4_MAX = 2147483647;
+
+/** A non-integer / out-of-range id matches no row (as `id = <n>` did in SQL). */
+function isIntId(id: number): boolean {
+  return Number.isInteger(id) && Math.abs(id) <= INT4_MAX;
+}
 
 /**
  * Fetch the existing sponsor_profile row for a single sponsor_id.
@@ -341,41 +324,31 @@ async function extractProfileViaAgent(
  * canonical row (highest non-null field count, tie-break by smallest id).
  */
 async function fetchExistingProfile(
-  kaman: any,
   sponsorId: number,
 ): Promise<ExistingProfileRow | undefined> {
-  const result = await pgDb.query({
-    lakeName: KDL_LAKEHOUSE,
-    schemaName: "main",
-    tableName: "sponsor_profile",
-    columns: [
-      "id",
-      "sponsor_id",
-      "linkdin_url",
-      "email",
-      "contact_number",
-      "website_url",
-      "description",
-      "sponsor_name",
-    ],
-    where: `sponsor_id = ${sponsorId}`,
+  if (!isIntId(sponsorId)) return undefined;
+
+  const rows = await prisma.sponsor_profile.findMany({
+    where: { sponsor_id: sponsorId },
+    select: {
+      id: true,
+      sponsor_id: true,
+      linkedin_url: true,
+      email: true,
+      contact_number: true,
+      website_url: true,
+      description: true,
+      sponsor_name: true,
+    },
   });
-
-  const rows: ExistingProfileRow[] = Array.isArray(result?.data)
-    ? (result.data as unknown as ExistingProfileRow[])
-    : [];
-
-  if (rows.length === 0) return undefined;
 
   let best: ExistingProfileRow | undefined;
   let bestScore = -1;
   for (const row of rows) {
-    const sid = Number(row?.sponsor_id);
-    if (Number.isNaN(sid)) continue;
     const normalized: ExistingProfileRow = {
-      id: Number(row.id),
-      sponsor_id: sid,
-      linkdin_url: normalizeStr(row.linkdin_url),
+      id: row.id,
+      sponsor_id: row.sponsor_id,
+      linkdin_url: normalizeStr(row.linkedin_url),
       email: normalizeStr(row.email),
       contact_number: normalizeStr(row.contact_number),
       website_url: normalizeStr(row.website_url),
@@ -394,110 +367,26 @@ async function fetchExistingProfile(
   return best;
 }
 
-// =====================================================
-// WRITE HELPERS — INSERT / UPDATE
-// =====================================================
-
-/**
- * INSERT a fresh row into main.sponsor_profile. Caller MUST guarantee
- * sponsor_id has no existing row (via the prefetched map).
- */
-async function insertSponsorProfile(
-  token: string | undefined,
-  profileId: number,
-  sponsorId: number,
-  fields: ProfileFields,
-  now: string,
-): Promise<boolean> {
-  return execWrite(`INSERT sponsor_profile sponsor_id=${sponsorId}`, () =>
-    pgInsertRows(token, KDL_LAKEHOUSE, "main", "sponsor_profile", [
-      {
-        id: profileId,
-        sponsor_id: sponsorId,
-        linkdin_url: fields.linkedin_url ?? null,
-        email: fields.email ?? null,
-        website_url: fields.website_url ?? null,
-        contact_number: fields.contact_number ?? null,
-        description: fields.description ?? null,
-        sponsor_name: fields.sponsor_name ?? null,
-        created_at: now,
-        updated_at: now,
-      },
-    ]),
-  );
-}
-
-/**
- * UPDATE the existing row (by primary-key id) with new field values
- * and bump updated_at.
- */
-async function updateSponsorProfile(
-  token: string | undefined,
-  rowId: number,
-  fields: ProfileFields,
-  now: string,
-): Promise<boolean> {
-  return execWrite(`UPDATE sponsor_profile id=${rowId}`, () =>
-    pgUpdateRows(
-      token,
-      KDL_LAKEHOUSE,
-      "main",
-      "sponsor_profile",
-      {
-        linkdin_url: fields.linkedin_url ?? null,
-        email: fields.email ?? null,
-        website_url: fields.website_url ?? null,
-        contact_number: fields.contact_number ?? null,
-        description: fields.description ?? null,
-        sponsor_name: fields.sponsor_name ?? null,
-        updated_at: now,
-      },
-      `"id" = ${Number(rowId)}`,
-    ),
-  );
-}
-
 /**
  * Validate a sponsor exists. Returns the single SponsorRow, or null if missing.
  */
-async function fetchSponsor(
-  kaman: any,
-  sponsorId: number,
-): Promise<SponsorRow | null> {
-  const result = await pgDb.query({
-    lakeName: KDL_LAKEHOUSE,
-    schemaName: "main",
-    tableName: "sponsors",
-    columns: ["id", "name", "website_url"],
-    where: `id = ${sponsorId}`,
+async function fetchSponsor(sponsorId: number): Promise<SponsorRow | null> {
+  if (!isIntId(sponsorId)) return null;
+  return prisma.sponsors.findUnique({
+    where: { id: sponsorId },
+    select: { id: true, name: true, website_url: true },
   });
-  const rows = Array.isArray(result?.data)
-    ? (result.data as unknown as SponsorRow[])
-    : [];
-  return rows[0] ?? null;
 }
 
 /**
- * Allocate the next sponsor_profile id. Retries up to 3 times.
- * Distinguishes "empty table" (safe to start at 1) from "fetch failed"
- * (must NOT default to 1 — would collide with existing rows). Returns
- * null when the lookup never succeeded.
+ * Look up the next sponsor_profile id (MAX(id)+1). Retries up to 3 times and
+ * returns null when the lookup never succeeded (→ 503).
  */
-async function allocateNextProfileId(kaman: any): Promise<number | null> {
+async function allocateNextProfileId(): Promise<number | null> {
   let lastErr: unknown;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const result = await pgDb.query({
-        lakeName: KDL_LAKEHOUSE,
-        schemaName: "main",
-        tableName: "sponsor_profile",
-        orderBy: "id DESC",
-        limit: 1,
-      });
-      const rows = Array.isArray(result?.data) ? result.data : [];
-      if (rows.length === 0) return 1;
-      const lastId = Number((rows[0] as { id?: unknown })?.id ?? 0);
-      return (Number.isFinite(lastId) ? lastId : 0) + 1;
+      return await nextId(prisma.sponsor_profile);
     } catch (err) {
       lastErr = err;
       console.warn(
@@ -514,6 +403,69 @@ async function allocateNextProfileId(kaman: any): Promise<number | null> {
     (lastErr as { message?: string })?.message,
   );
   return null;
+}
+
+// =====================================================
+// WRITE HELPERS — INSERT / UPDATE
+// =====================================================
+
+/** Profile fields → sponsor_profile columns (sponsor_name is NOT NULL: a null fails the write, as before). */
+function profileColumns(fields: ProfileFields) {
+  return {
+    linkedin_url: fields.linkedin_url ?? null,
+    email: fields.email ?? null,
+    website_url: fields.website_url ?? null,
+    contact_number: fields.contact_number ?? null,
+    description: fields.description ?? null,
+    sponsor_name: fields.sponsor_name as string,
+  };
+}
+
+/**
+ * INSERT a fresh sponsor_profile row. Caller MUST guarantee sponsor_id has
+ * no existing row. Uses the id looked up before the agent call; if another
+ * request took it meanwhile, retries with a fresh MAX(id)+1.
+ */
+async function insertSponsorProfile(
+  profileId: number,
+  sponsorId: number,
+  fields: ProfileFields,
+  now: Date,
+): Promise<boolean> {
+  return execWrite(`INSERT sponsor_profile sponsor_id=${sponsorId}`, async () => {
+    const data = {
+      sponsor_id: sponsorId,
+      ...profileColumns(fields),
+      created_at: now,
+      updated_at: now,
+    };
+    let id = profileId;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await prisma.sponsor_profile.create({ data: { id, ...data }, select: { id: true } });
+      } catch (error) {
+        if (attempt >= 5 || !isUniqueViolation(error)) throw error;
+        id = await nextId(prisma.sponsor_profile);
+      }
+    }
+  });
+}
+
+/**
+ * UPDATE the existing row (by primary-key id) with new field values
+ * and bump updated_at.
+ */
+async function updateSponsorProfile(
+  rowId: number,
+  fields: ProfileFields,
+  now: Date,
+): Promise<boolean> {
+  return execWrite(`UPDATE sponsor_profile id=${rowId}`, () =>
+    prisma.sponsor_profile.updateMany({
+      where: { id: rowId },
+      data: { ...profileColumns(fields), updated_at: now },
+    }),
+  );
 }
 
 // =====================================================
@@ -542,29 +494,7 @@ export async function POST(_request: NextRequest) {
     }
 
     console.log(
-      `[ProfileScrape] === START === lakehouse=${KDL_LAKEHOUSE} | expert=${PROFILE_SCRAPE_EXPERT_ID} | sponsor_id=${sponsorId}`,
-    );
-
-    const kaman = getKamanClient(token);
-console.log("=================Kaman Details===============");
-
-console.log(kaman,"=================kaman")
-
-console.log("=================Kaman Details===============");
-    // -----------------------------------------------
-    // ENSURE REQUIRED TABLES EXIST (parallel)
-    // -----------------------------------------------
-    await Promise.all(
-      ["sponsors", "sponsor_profile"].map(async (tableName) => {
-        const exists = await pgTableExists(token, "main", tableName);
-        if (!exists) {
-          const tableDef = TABLES.find((t) => t.table_name === tableName);
-          if (tableDef) {
-            await pgCreateTable(token, tableDef);
-            console.log(`[ProfileScrape] Created table=${tableName}`);
-          }
-        }
-      }),
+      `[ProfileScrape] === START === expert=${PROFILE_SCRAPE_EXPERT_ID} | sponsor_id=${sponsorId}`,
     );
 
     // -----------------------------------------------
@@ -572,24 +502,16 @@ console.log("=================Kaman Details===============");
     //   sponsor row, existing profile, next available profile id
     // -----------------------------------------------
     const [sponsor, existing, nextProfileIdRaw] = await Promise.all([
-      fetchSponsor(kaman, sponsorId),
-      fetchExistingProfile(kaman, sponsorId).catch((err: any) => {
+      fetchSponsor(sponsorId),
+      fetchExistingProfile(sponsorId).catch((err: any) => {
         console.error(
           `[ProfileScrape] fetchExistingProfile failed for sponsor_id=${sponsorId}`,
           err?.message,
         );
         return undefined;
       }),
-      allocateNextProfileId(kaman),
+      allocateNextProfileId(),
     ]);
-console.log("=================Existing Details===============");
-
-console.log(sponsor,"=================sponsor")
-
-console.log(existing,"=================existing")
-console.log(nextProfileIdRaw,"=================nextProfileIdRaw")
-
-console.log("=================Existing Details===============");
 
     if (!sponsor) {
       return NextResponse.json({ error: "Sponsor not found" }, { status: 404 });
@@ -620,7 +542,7 @@ console.log("=================Existing Details===============");
     const updated_sponsors: SponsorSummary[] = [];
     const failed_sponsors: FailedSummary[] = [];
 
-    const now = new Date().toISOString();
+    const now = new Date();
 
     try {
       const scraped = await extractProfileViaAgent(
@@ -640,12 +562,7 @@ console.log("=================Existing Details===============");
       if (existing) {
         if (profileFieldsDiffer(existing, candidate)) {
           console.log(`[ProfileScrape] Updating existing profile`);
-          const ok = await updateSponsorProfile(
-            token,
-            existing.id,
-            candidate,
-            now,
-          );
+          const ok = await updateSponsorProfile(existing.id, candidate, now);
 
           if (ok) {
             updated++;
@@ -669,7 +586,6 @@ console.log("=================Existing Details===============");
       } else {
         const profileId = nextProfileId++;
         const ok = await insertSponsorProfile(
-          token,
           profileId,
           sponsor.id,
           candidate,

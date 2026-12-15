@@ -3,10 +3,8 @@ services:
     build: .
     ports:
       - "3960:3000"
+    # All settings (DATABASE_URL, KAMAN_*, SCRAPE_*, ...) come from .env on the server
+    env_file: .env
     environment:
-      - KAMAN_API_URL=${KAMAN_API_URL}
-      - KAMAN_API_KEY=${KAMAN_API_KEY}
-      - KDL_LAKEHOUSE=${KDL_LAKEHOUSE:-maze_events}
-      - SCRAPE_EXPERT_ID=${SCRAPE_EXPERT_ID:-941_0}
       - NODE_ENV=production
     restart: unless-stopped

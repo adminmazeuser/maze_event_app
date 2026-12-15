@@ -1,43 +1,42 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getKamanClient, kdlDeleteRows, kdlInsertRows } from "@/lib/kaman";
-import { createTable, getLastInsertedRow, insertIntoKDL, updateInKDL, deleteFromKDL, tableExists, TABLES } from "@/lib/kdl";
+import {
+  prisma,
+  Prisma,
+  equalsIgnoreCase,
+  isUniqueViolation,
+  nextId,
+  serialize,
+  toDate,
+} from "@/lib/prisma";
 import { getToken } from "@/lib/auth";
-import { pgDb } from "@/lib/db";
 import { decodeJWT } from "@/util";
 
-// Quote a value for SQL: numbers as-is, everything else as an escaped string.
-function sqlLiteral(value: unknown): string {
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return `'${String(value).replace(/'/g, "''")}'`;
-}
+const INT4_MAX = 2147483647;
+
+// Ids that can match an INT id column. Anything else can't match a row
+// (the old `id IN (...)` would simply not find it).
+const toIntIds = (ids: string[]) =>
+  ids
+    .map((id) => Number(id))
+    .filter((n) => Number.isInteger(n) && Math.abs(n) <= INT4_MAX);
 
 export async function POST(request: NextRequest) {
   try {
     const token = await getToken();
     if (!token) {
-      return NextResponse.json(
-        { error: "Authentication required" },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
     const user = await decodeJWT(token);
 
     if (user?.role === "admin") {
-      return NextResponse.json(
-        { error: "Admins already have access to all events" },
-        { status: 403 }
-      );
+      return NextResponse.json({ error: "Admins already have access to all events" }, { status: 403 });
     }
 
     if (!user?.id) {
-      return NextResponse.json(
-        { error: "User ID not found" },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: "User ID not found" }, { status: 400 });
     }
-    // User ids are now UUID strings, so they must be quoted in SQL.
-    const sqlUserId = sqlLiteral(user.id);
+    const userId = String(user.id);
 
     const body = await request.json();
 
@@ -60,115 +59,89 @@ export async function POST(request: NextRequest) {
     const uniqueRemoveIds = [...new Set(removeIds)].filter(Boolean);
 
     if (uniqueAddIds.length === 0 && uniqueRemoveIds.length === 0) {
-      return NextResponse.json(
-        { error: "No events to add or remove" },
-        { status: 400 }
-      );
+      return NextResponse.json({ error: "No events to add or remove" }, { status: 400 });
     }
 
-    const lakeName = process.env.KDL_LAKEHOUSE || "mazeevents";
-    const kaman = getKamanClient(token);
+    const addIntIds = toIntIds(uniqueAddIds);
+    const lookupIntIds = [...new Set([...addIntIds, ...toIntIds(uniqueRemoveIds)])];
 
-    const subscribed: { id: number; event_id: string }[] = [];
-    const removed: string[] = [];
+    // One round trip for both checks: which events exist, and which of the
+    // requested events this user is already subscribed to.
+    const [validEvents, existingSubscriptions] = await Promise.all([
+      addIntIds.length > 0
+        ? prisma.events.findMany({ where: { id: { in: addIntIds } }, select: { id: true } })
+        : Promise.resolve([] as { id: number }[]),
+      lookupIntIds.length > 0
+        ? prisma.user_events.findMany({
+            where: { user_id: userId, event_id: { in: lookupIntIds } },
+            select: { event_id: true },
+          })
+        : Promise.resolve([] as { event_id: number }[]),
+    ]);
+    const validEventIds = new Set(validEvents.map((r) => String(r.id)));
+    const subscribedEventIds = new Set(existingSubscriptions.map((r) => String(r.event_id)));
+
     const skipped: { event_id: string; reason: string }[] = [];
 
     /**
-     * ============================================================
-     * ADD: insert new subscriptions
-     * ============================================================
+     * ADD: new subscriptions
      */
-    if (uniqueAddIds.length > 0) {
-      const addInList = uniqueAddIds
-        .map((id) => Number(id))
-        .filter((n) => Number.isFinite(n))
-        .join(",");
-
-      const eventsCheck = await pgDb.executeSQL(
-        `SELECT id FROM "main"."events" WHERE id IN (${addInList})`,
-        lakeName
-      );
-      const validEventIds = new Set(
-        ((eventsCheck?.data || []) as any[]).map((r) => String(r.id))
-      );
-
-      const existing = await pgDb.executeSQL(
-        `SELECT event_id FROM "main"."user_events"
-         WHERE user_id = ${sqlUserId} AND event_id IN (${addInList})`,
-        lakeName
-      );
-      const alreadySubscribed = new Set(
-        ((existing?.data || []) as any[]).map((r) => String(r.event_id))
-      );
-
-      const maxIdResult = await pgDb.executeSQL(
-        `SELECT MAX(id) AS max_id FROM "main"."user_events"`,
-        lakeName
-      );
-      let nextId =
-        Number((maxIdResult?.data?.[0] as any)?.max_id || 0) + 1;
-
-      const subscribedAt = new Date().toISOString();
-
-      for (const eventId of uniqueAddIds) {
-        if (!validEventIds.has(eventId)) {
-          skipped.push({ event_id: eventId, reason: "Event not found" });
-          continue;
-        }
-        if (alreadySubscribed.has(eventId)) {
-          skipped.push({ event_id: eventId, reason: "Already subscribed" });
-          continue;
-        }
-
-        await kdlInsertRows(token, lakeName, "main", "user_events", [
-          {
-            id: nextId,
-            user_id: user.id,
-            event_id: Number(eventId),
-            subscribed_at: subscribedAt,
-          },
-        ]);
-        subscribed.push({ id: nextId, event_id: eventId });
-        nextId++;
+    const toAdd: string[] = [];
+    for (const eventId of uniqueAddIds) {
+      if (!validEventIds.has(eventId)) {
+        skipped.push({ event_id: eventId, reason: "Event not found" });
+        continue;
       }
+      if (subscribedEventIds.has(eventId)) {
+        skipped.push({ event_id: eventId, reason: "Already subscribed" });
+        continue;
+      }
+      toAdd.push(eventId);
     }
 
     /**
-     * ============================================================
-     * REMOVE: delete unselected subscriptions
-     * ============================================================
+     * REMOVE: unselected subscriptions (adds are applied first, so an event
+     * both added and removed in one request ends up removed, as before)
      */
-    if (uniqueRemoveIds.length > 0) {
-      const removeInList = uniqueRemoveIds
-        .map((id) => Number(id))
-        .filter((n) => Number.isFinite(n))
-        .join(",");
+    const removed: string[] = [];
+    for (const eventId of uniqueRemoveIds) {
+      if (!subscribedEventIds.has(eventId) && !toAdd.includes(eventId)) {
+        skipped.push({ event_id: eventId, reason: "Not subscribed" });
+        continue;
+      }
+      removed.push(eventId);
+    }
 
-      const existingForRemove = await pgDb.executeSQL(
-        `SELECT event_id FROM "main"."user_events"
-         WHERE user_id = ${sqlUserId} AND event_id IN (${removeInList})`,
-        lakeName
-      );
-      const subscribedSet = new Set(
-        ((existingForRemove?.data || []) as any[]).map((r) =>
-          String(r.event_id)
-        )
-      );
-
-      for (const eventId of uniqueRemoveIds) {
-        if (!subscribedSet.has(eventId)) {
-          skipped.push({ event_id: eventId, reason: "Not subscribed" });
-          continue;
-        }
-
-        await kdlDeleteRows(
-          token,
-          lakeName,
-          "main",
-          "user_events",
-          `user_id = ${sqlUserId} AND event_id = ${Number(eventId)}`
-        );
-        removed.push(eventId);
+    // Apply both changes atomically; retry if another request took the ids.
+    const subscribedAt = new Date();
+    let subscribed: { id: number; event_id: string }[] = [];
+    for (let attempt = 1; ; attempt++) {
+      try {
+        subscribed = await prisma.$transaction(async (tx) => {
+          const added: { id: number; event_id: string }[] = [];
+          if (toAdd.length > 0) {
+            const firstId = await nextId(tx.user_events);
+            added.push(...toAdd.map((event_id, i) => ({ id: firstId + i, event_id })));
+            await tx.user_events.createMany({
+              data: added.map(({ id, event_id }) => ({
+                id,
+                user_id: userId,
+                event_id: Number(event_id),
+                subscribed_at: subscribedAt,
+              })),
+            });
+          }
+          if (removed.length > 0) {
+            await tx.user_events.deleteMany({
+              where: { user_id: userId, event_id: { in: removed.map(Number) } },
+            });
+          }
+          return added;
+        });
+        break;
+      } catch (error) {
+        if (attempt < 5 && isUniqueViolation(error)) continue;
+        throw error;
       }
     }
 
@@ -182,237 +155,140 @@ export async function POST(request: NextRequest) {
           skipped,
         },
       },
-      { status: 200 }
+      { status: 200 },
     );
   } catch (error: any) {
     console.error("[Subscribe API] Error:", error?.message || error);
 
     if (error?.status === 401) {
-      return NextResponse.json(
-        { error: "Authentication required" },
-        { status: 401 }
-      );
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
-    return NextResponse.json(
-      { error: "Failed to update subscriptions" },
-      { status: 500 }
-    );
+    return NextResponse.json({ error: "Failed to update subscriptions" }, { status: 500 });
   }
 }
+
+/**
+ * API date filter → Date for a DATE column (time of day dropped, as Postgres
+ * did when casting the string). An unparseable value fails the request, as
+ * the old SQL did.
+ */
+function dateParam(value: string): Date {
+  const date = toDate(value);
+  if (!date) throw new Error(`invalid input syntax for type date: "${value}"`);
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+}
+
+const eventSelect = {
+  id: true,
+  name: true,
+  description: true,
+  start_date: true,
+  end_date: true,
+  location: true,
+  sponsors_portal_link: true,
+  isFree: true,
+  status: true,
+  created_at: true,
+} as const;
+
 export async function GET(request: NextRequest) {
   try {
-    /**
-     * ============================================================
-     * QUERY PARAMS
-     * ============================================================
-     */
-
     const { searchParams } = new URL(request.url);
 
-    const page = Number(
-      searchParams.get("page") || 1,
-    );
-
-    const limit = Number(
-      searchParams.get("limit") || 10,
-    );
-
+    const page = Number(searchParams.get("page") || 1);
+    const limit = Number(searchParams.get("limit") || 10);
     const offset = (page - 1) * limit;
 
-    const searchQuery =
-      searchParams.get("searchQuery");
-    const status =
-      searchParams.get("status");
-
-    const startDate =
-      searchParams.get("start_date");
-
-    const endDate =
-      searchParams.get("end_date");
-
-    /**
-     * ============================================================
-     * TABLE CONFIG
-     * ============================================================
-     */
-
-    const lakeName =
-      process.env.KDL_LAKEHOUSE || "mazeevents";
-
-    const schema =
-     "main";
-
-    const table =
-    "events";
-
-    /**
-     * ============================================================
-     * AUTH
-     * ============================================================
-     */
+    const searchQuery = searchParams.get("searchQuery");
+    const status = searchParams.get("status");
+    const startDate = searchParams.get("start_date");
+    const endDate = searchParams.get("end_date");
 
     const token = await getToken();
-
     if (!token) {
-      return NextResponse.json(
-        {
-          error: "Authentication required",
-        },
-        {
-          status: 401,
-        },
-      );
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
-
-    const kaman = getKamanClient(token);
-
-    /**
-     * ============================================================
-     * USER ID
-     * ============================================================
-     */
 
     const decoded = decodeJWT(token);
-
     const userId = decoded?.id;
-
     if (!userId) {
-      return NextResponse.json(
-        {
-          error: "User ID not found",
-        },
-        {
-          status: 400,
-        },
-      );
+      return NextResponse.json({ error: "User ID not found" }, { status: 400 });
     }
 
     /**
-     * ============================================================
      * FILTERS
-     * ============================================================
      */
-
-    const filters: string[] = [];
+    const filters: Prisma.eventsWhereInput[] = [];
 
     if (searchQuery) {
-      const safeSearch = searchQuery.replace(/'/g, "''");
-      filters.push(`
-        (
-          LOWER(e.location) LIKE LOWER('%${safeSearch}%')
-          OR
-          LOWER(e.name) LIKE LOWER('%${safeSearch}%')
-        )
-      `);
+      filters.push({
+        OR: [
+          { location: { contains: searchQuery, mode: "insensitive" } },
+          { name: { contains: searchQuery, mode: "insensitive" } },
+        ],
+      });
     }
 
     if (status) {
-      filters.push(`
-        LOWER(e.status)
-        = LOWER('${status.replace(/'/g, "''")}')
-      `);
+      filters.push({ status: equalsIgnoreCase(status) });
     }
 
-    /**
-     * BETWEEN START DATE AND END DATE
-     */
-
+    // Events starting or ending between the two dates
     if (startDate && endDate) {
-      filters.push(`
-        (
-          e.start_date BETWEEN '${startDate}' AND '${endDate}'
-          OR
-          e.end_date BETWEEN '${startDate}' AND '${endDate}'
-        )
-      `);
+      const range = { gte: dateParam(startDate), lte: dateParam(endDate) };
+      filters.push({ OR: [{ start_date: range }, { end_date: range }] });
     } else if (startDate) {
-      filters.push(`
-        e.start_date >= '${startDate}'
-      `);
+      filters.push({ start_date: { gte: dateParam(startDate) } });
     } else if (endDate) {
-      filters.push(`
-        e.end_date <= '${endDate}'
-      `);
+      filters.push({ end_date: { lte: dateParam(endDate) } });
     }
 
-    const whereClause =
-      filters.length > 0
-        ? `WHERE ${filters.join(" AND ")}`
-        : "";
+    // The old SQL failed on these; Prisma would treat a negative take as "from the end".
+    if (!(limit >= 0)) throw new Error("LIMIT must not be negative");
+    if (!(offset >= 0)) throw new Error("OFFSET must not be negative");
 
-    /**
-     * ============================================================
-     * EVENTS QUERY
-     * ============================================================
-     */
+    const where: Prisma.eventsWhereInput = filters.length > 0 ? { AND: filters } : {};
 
-    const eventsSQL = `
-      SELECT
-        e.id,
-        e.name,
-        e.description,
-        e.start_date,
-        e.end_date,
-        e.location,
-        e.sponsors_portal_link,
-        e.isFree,
-        e.status,
-        e.created_at,
-        ue.user_id,
-        ue.subscribed_at
-      FROM (
-        SELECT *
-        FROM "${schema}"."${table}" e
-        ${whereClause}
-        ORDER BY CAST(e.id AS INTEGER) ASC
-        LIMIT ${limit}
-        OFFSET ${offset}
-      ) e
-      LEFT JOIN "${schema}"."user_events" ue
-        ON e.id = ue.event_id
-        AND ue.user_id = ${sqlLiteral(userId)}
-      ORDER BY CAST(e.id AS INTEGER) ASC
-    `;
+    const [events, total] = await Promise.all([
+      prisma.events.findMany({
+        where,
+        select: eventSelect,
+        orderBy: [{ created_at: "desc" }, { id: "desc" }], // latest entry first
+        skip: offset,
+        take: limit,
+      }),
+      prisma.events.count({ where }),
+    ]);
 
-    /**
-     * ============================================================
-     * COUNT QUERY
-     * ============================================================
-     */
+    // This user's subscriptions to the events on this page
+    const subscriptions =
+      events.length > 0
+        ? await prisma.user_events.findMany({
+            where: { user_id: String(userId), event_id: { in: events.map((e) => e.id) } },
+            select: { event_id: true, user_id: true, subscribed_at: true },
+          })
+        : [];
 
-    const countSQL = `
-      SELECT COUNT(*) as total
-      FROM "${schema}"."${table}" e
-      ${whereClause}
-    `;
+    const subscriptionsByEvent = new Map<number, typeof subscriptions>();
+    for (const sub of subscriptions) {
+      const list = subscriptionsByEvent.get(sub.event_id) ?? [];
+      list.push(sub);
+      subscriptionsByEvent.set(sub.event_id, list);
+    }
 
-    console.log(eventsSQL);
-
-    const [eventsResult, countResult] =
-      await Promise.all([
-        pgDb.executeSQL(
-          eventsSQL,
-          lakeName,
-        ),
-        pgDb.executeSQL(
-          countSQL,
-          lakeName,
-        ),
-      ]);
-
-    const total = Number(
-      (countResult?.data?.[0] as any)?.total || 0,
-    );
-
-    /**
-     * ============================================================
-     * RESPONSE
-     * ============================================================
-     */
+    // Same rows as the old LEFT JOIN: one per subscription, or one with
+    // null user_id / subscribed_at when the user isn't subscribed.
+    const data = events.flatMap((event) => {
+      const subs = subscriptionsByEvent.get(event.id);
+      const joined: { user_id: string | null; subscribed_at: Date | null }[] = subs ?? [
+        { user_id: null, subscribed_at: null },
+      ];
+      return joined.map(({ user_id, subscribed_at }) => ({ ...event, user_id, subscribed_at }));
+    });
 
     return NextResponse.json({
-      data: eventsResult?.data || [],
+      data: serialize(data),
       pagination: {
         page,
         limit,
@@ -430,17 +306,14 @@ export async function GET(request: NextRequest) {
       },
     });
   } catch (error: any) {
-    console.error(error);
+    console.error("[Subscribe API GET] Error:", error);
 
     return NextResponse.json(
       {
         error: "Failed to retrieve events",
-        details:
-          error?.message || "Unknown error",
+        details: error?.message || "Unknown error",
       },
-      {
-        status: error?.status || 500,
-      },
+      { status: error?.status || 500 },
     );
   }
 }
