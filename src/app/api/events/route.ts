@@ -569,16 +569,53 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "Invalid event id" }, { status: 400 });
     }
 
-    // Delete and check existence in one query (a non-integer id can't match a row)
-    const { count } = Number.isInteger(eventId)
-      ? await prisma.events.deleteMany({ where: { id: eventId } })
-      : { count: 0 };
-
-    if (count === 0) {
+    // A non-integer id can't match a row
+    if (!Number.isInteger(eventId)) {
       return NextResponse.json({ error: "Event not found" }, { status: 404 });
     }
 
-    return NextResponse.json({ message: "Event deleted successfully" });
+    // Delete the event and everything attached to it, all or nothing:
+    // its sponsors (with their profiles and merge links), subscriptions and scrape logs.
+    const deleted = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.events.deleteMany({ where: { id: eventId } });
+      if (count === 0) return null;
+
+      const sponsorIds = (
+        await tx.sponsors.findMany({ where: { event_id: eventId }, select: { id: true } })
+      ).map((s) => s.id);
+
+      const mappings = sponsorIds.length
+        ? await tx.sponsor_mappings.deleteMany({
+            where: {
+              OR: [
+                { received_sponsor_id: { in: sponsorIds } },
+                { mapped_sponsor_id: { in: sponsorIds } },
+              ],
+            },
+          })
+        : { count: 0 };
+      const profiles = sponsorIds.length
+        ? await tx.sponsor_profile.deleteMany({ where: { sponsor_id: { in: sponsorIds } } })
+        : { count: 0 };
+      const sponsors = await tx.sponsors.deleteMany({ where: { event_id: eventId } });
+      const subscriptions = await tx.user_events.deleteMany({ where: { event_id: eventId } });
+      const scrapeLogs = await tx.scrape_logs.deleteMany({ where: { event_id: eventId } });
+
+      return {
+        sponsors: sponsors.count,
+        sponsorProfiles: profiles.count,
+        sponsorMappings: mappings.count,
+        subscriptions: subscriptions.count,
+        scrapeLogs: scrapeLogs.count,
+      };
+    });
+
+    if (!deleted) {
+      return NextResponse.json({ error: "Event not found" }, { status: 404 });
+    }
+
+    console.log(`[Events DELETE] event ${eventId} deleted with`, deleted);
+    return NextResponse.json({ message: "Event deleted successfully", deleted });
   } catch (error) {
     console.error("Error deleting event:", error);
     return NextResponse.json({ error: "Failed to delete event" }, { status: 500 });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useAuthUsers } from "@/hooks/useAuthUsers";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Table,
@@ -15,40 +16,23 @@ import { Badge } from "@/components/ui/badge";
 import { Users, UserCheck, UserX } from "lucide-react";
 import { Subscriber } from "@/lib/services/users";
 
+const EMPTY_USERS: Subscriber[] = [];
+
 export default function SubscribersPage() {
-  const [subscribers, setSubscribers] = useState<Subscriber[]>([]);
-  const [filteredSubscribers, setFilteredSubscribers] =
-    useState<Subscriber[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Cached and shared with the Dashboard page (same request)
+  const { data: usersData, isLoading: loading } = useAuthUsers();
+  const subscribers: Subscriber[] = usersData ?? EMPTY_USERS;
+  // Search results from the API; null = no search, show everyone
+  const [searchResults, setSearchResults] = useState<Subscriber[] | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
-
-  useEffect(() => {
-    const loadUsers = async () => {
-      try {
-        const res = await fetch("/api/auth/users");
-        if (!res.ok) throw new Error("Failed to fetch users");
-        const data = await res.json();
-        // Ensure data is always an array
-        const usersList = Array.isArray(data) ? data : (data?.users || data?.data || []);
-        setSubscribers(usersList);
-        setFilteredSubscribers(usersList);
-      } catch (error) {
-        console.error("Failed to load subscribers:", error);
-        setSubscribers([]);
-        setFilteredSubscribers([]);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    loadUsers();
-  }, []);
+  const filteredSubscribers = searchTerm.trim() && searchResults ? searchResults : subscribers;
+  const setFilteredSubscribers = setSearchResults;
 
   useEffect(() => {
     const handleSearch = async () => {
       if (!searchTerm.trim()) {
-        // If search is empty, show all subscribers
-        setFilteredSubscribers(subscribers);
+        // Search is empty: show all subscribers
+        setSearchResults(null);
         return;
       }
 

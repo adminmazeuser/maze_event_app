@@ -203,7 +203,7 @@ export async function GET(
           _count: { _all: true },
         });
 
-        counts.forEach((row) => {
+        counts.forEach((row:any) => {
           eventCountMap.set(row.user_id, row._count._all);
         });
       }

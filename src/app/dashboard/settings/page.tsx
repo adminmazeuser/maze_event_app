@@ -511,13 +511,11 @@ console.log("sponsorTiersRes==============>",sponsorTiersRes)
         </div>
         </div>
 
-        {/* Loading overlay so page doesn't go white when reloading data */}
+        {/* Loading: the project's standard spinner over this page only, so
+            the content stays in place (no white flash) while data reloads */}
         {loading && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80">
-            <div className="rounded-md bg-card/90 px-6 py-4 shadow flex items-center gap-3">
-              <Loader2 className="h-6 w-6 animate-spin text-black" />
-              <div className="text-base font-medium text-black">Loading…</div>
-            </div>
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-background/60">
+            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
           </div>
         )}
       </div>

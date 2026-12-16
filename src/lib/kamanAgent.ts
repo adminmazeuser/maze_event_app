@@ -29,6 +29,12 @@ export interface AgentRunResult<T> {
   /** The agent's text reply */
   text: string;
   sessionId: string | null;
+  /**
+   * Why the run ended without a normal finish (timeout, stream failure, or
+   * an error event from the agent), or null. HTTP failures before the stream
+   * starts (e.g. 402 credit exhausted) are thrown instead.
+   */
+  error: string | null;
 }
 
 function baseUrl(): string {
@@ -85,7 +91,7 @@ export async function runAgentWithUiTool<T = Record<string, unknown>>(options: {
   const token = options.token || process.env.KAMAN_API_KEY;
   if (!token) throw new Error("No Kaman token or KAMAN_API_KEY available");
 
-  const result: AgentRunResult<T> = { toolArgs: null, text: "", sessionId: null };
+  const result: AgentRunResult<T> = { toolArgs: null, text: "", sessionId: null, error: null };
 
   // 1–3. user, session, prompt
   const me = await apiCall(token, "GET", "/auth/me");
@@ -200,6 +206,7 @@ export async function runAgentWithUiTool<T = Record<string, unknown>>(options: {
 
           case "error":
             console.error(`${label} Agent error:`, dataText);
+            result.error = `agent error: ${data?.error || data?.message || dataText}`;
             finished = true;
             break;
 
@@ -215,8 +222,10 @@ export async function runAgentWithUiTool<T = Record<string, unknown>>(options: {
   } catch (error: any) {
     if (error?.name === "AbortError") {
       console.warn(`${label} Timed out; stopping session ${sessionId}`);
+      result.error = `timeout after ${Math.round((options.timeoutMs ?? DEFAULT_TIMEOUT_MS) / 1000)}s`;
     } else {
       console.error(`${label} Stream error:`, error?.message);
+      result.error = `stream error: ${error?.message || "unknown"}`;
     }
   } finally {
     clearTimeout(timer);

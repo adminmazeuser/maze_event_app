@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma, isUniqueViolation, nextId } from "@/lib/prisma";
 import { getToken } from "@/lib/auth";
 import { runAgentWithUiTool, type AgentUiTool } from "@/lib/kamanAgent";
+import { agentErrorFromException, agentErrorFromResult, AgentRunError } from "@/lib/agentErrors";
 
 // =====================================================
 // CONFIG
@@ -272,7 +273,7 @@ async function extractProfileViaAgent(
   let gotToolResult = false;
 
   try {
-    const { toolArgs } = await runAgentWithUiTool<Record<string, unknown>>({
+    const run = await runAgentWithUiTool<Record<string, unknown>>({
       token,
       agentId: PROFILE_SCRAPE_EXPERT_ID,
       prompt,
@@ -282,21 +283,25 @@ async function extractProfileViaAgent(
       label: "[ProfileScrape:Agent]",
     });
 
-    if (toolArgs) {
-      gotToolResult = true;
-      profile = {
-        linkedin_url: normalizeStr(toolArgs.linkedin_url),
-        email: normalizeStr(toolArgs.email),
-        contact_number: normalizeStr(toolArgs.contact_number),
-        website_url: normalizeStr(toolArgs.website_url),
-        description: normalizeStr(toolArgs.description),
-      };
+    const toolArgs = run.toolArgs;
+    if (!toolArgs) {
+      // No result: report why (timeout, agent error, …) instead of saving an empty profile
+      throw agentErrorFromResult("AI Populate", run);
     }
+    gotToolResult = true;
+    profile = {
+      linkedin_url: normalizeStr(toolArgs.linkedin_url),
+      email: normalizeStr(toolArgs.email),
+      contact_number: normalizeStr(toolArgs.contact_number),
+      website_url: normalizeStr(toolArgs.website_url),
+      description: normalizeStr(toolArgs.description),
+    };
   } catch (error: any) {
     console.error(
       `[ProfileScrape] Agent run failed for sponsor="${sponsorName}"`,
       error?.message,
     );
+    throw error instanceof AgentRunError ? error : agentErrorFromException("AI Populate", error);
   }
 
   console.log(
@@ -609,6 +614,13 @@ export async function POST(_request: NextRequest) {
         }
       }
     } catch (err: any) {
+      // The agent couldn't run or returned nothing: tell the admin why
+      if (err instanceof AgentRunError) {
+        return NextResponse.json(
+          { error: err.message, reason: err.reason },
+          { status: err.status },
+        );
+      }
       failed++;
       failed_sponsors.push({
         sponsor_id: sponsor.id,

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -54,42 +54,54 @@ function getUserFromCookie(): UserData | null {
   }
 }
 
-function isAdminUser(user: UserData | null): boolean {
-  console.log("isAdminUser user =================>", user);
-  if (!user) {
-    console.log("isAdminUser: no user, returning false");
-    return false;
+// The user cookie, parsed once per distinct value (useSyncExternalStore needs
+// the same object back while the cookie is unchanged). null on the server.
+let cookieUserRaw: string | undefined;
+let cookieUserParsed: UserData | null = null;
+function readCookieUser(): UserData | null {
+  const raw = document.cookie.split("; ").find((c) => c.startsWith("mazeEvents_user="));
+  if (raw !== cookieUserRaw) {
+    cookieUserRaw = raw;
+    cookieUserParsed = getUserFromCookie();
   }
-  console.log("isAdminUser user.roles =================>", user.roles);
+  return cookieUserParsed;
+}
+const noSubscribe = () => () => {};
+
+function isAdminUser(user: UserData | null): boolean {
+  if (!user) return false;
   const roleNames = (user.roles || []).map((r: any) => String((typeof r === "string" ? r : r?.name) ?? "").toLowerCase());
-  console.log("isAdminUser roleNames =================>", roleNames);
-  const isAdmin = roleNames.includes("admin") || roleNames.includes("client_administrator") || roleNames.includes("client administrator");
-  console.log("isAdminUser isAdmin =================>", isAdmin);
-  return isAdmin;
+  return roleNames.includes("admin") || roleNames.includes("client_administrator") || roleNames.includes("client administrator");
 }
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [authChecked, setAuthChecked] = useState(false);
-  const [user, setUser] = useState<UserData | null>(null);
+  // The user cookie (set at login) is enough to draw the dashboard straight
+  // away; it is only display data. Access is still decided on the server:
+  // /api/auth/me checks the token below, and every API route checks it again.
+  const cookieUser = useSyncExternalStore(noSubscribe, readCookieUser, () => null);
+  const [apiUser, setApiUser] = useState<UserData | null>(null);
+  const user = cookieUser ?? apiUser;
+  // This layout stays mounted while moving between dashboard pages, so the
+  // session is checked once per page load. The ref also stops React Strict
+  // Mode (dev) from checking twice.
+  const verifyStarted = useRef(false);
 
   useEffect(() => {
-    // Try cookie first (instant)
-    const cookieUser = getUserFromCookie();
-    if (cookieUser) setUser(cookieUser);
+    if (verifyStarted.current) return;
+    verifyStarted.current = true;
 
-    // Verify token and fill user from API when cookie is missing
-    fetch("/api/auth/me")
+    fetch("/api/auth/me", { cache: "no-store" })
       .then(async (res) => {
         if (!res.ok) {
           router.replace("/auth?expired=true");
           return;
         }
-        const data = await res.json() as { user: UserData };
-        if (data.user && !cookieUser) {
-          setUser(data.user);
-        }
+        const data = (await res.json()) as { user: UserData };
+        // Without a user cookie, show the user the server returned
+        if (data.user) setApiUser(data.user);
         setAuthChecked(true);
       })
       .catch(() => {
@@ -97,20 +109,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
       });
   }, [router]);
 
-  const isAdmin = isAdminUser(user);
-  console.log(isAdmin,"============================isAdmin")
+  const isAdmin = useMemo(() => isAdminUser(user), [user]);
   const currentNavItems = isAdmin ? adminNavItems : subscriberNavItems;
 
-  const handleSignOut = async () => {
+  const handleSignOut = useCallback(async () => {
     try {
       await fetch("/api/auth/logout", { method: "POST" });
     } catch {
       // ignore
     }
     router.push("/auth");
-  };
+  }, [router]);
 
-  if (!authChecked) {
+  // Show the dashboard as soon as we know who the user is (cookie), while the
+  // session check runs; without a cookie, wait for the server's answer.
+  if (!user && !authChecked) {
     return (
       <div className="flex min-h-screen items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />

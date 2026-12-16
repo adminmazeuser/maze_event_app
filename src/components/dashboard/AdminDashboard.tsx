@@ -1,6 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useAuthUsers } from "@/hooks/useAuthUsers";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -65,50 +67,27 @@ function isAdminUser(user: UserData | null): boolean {
 }
 
 export default function DashboardPage() {
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [loading, setLoading] = useState(true);
   const [allLogs, setAllLogs] = useState<any[] | null>(null);
   const [user] = useState<UserData | null>(() => getUserFromCookie());
-  const [subscribers, setSubscribers] = useState<any[]>([]);
   const router = useRouter();
-  const [tierKeys, setTierKeys] = useState<string[]>([]);
-  useEffect(() => {
 
-    console.log(user,"=================user from cookie=================")
-    const fetchSubscribers = async () => {
-    try {
-      const res = await fetch("/api/auth/users");
-      if (!res.ok) throw new Error("Failed to fetch subscribers");
-      const data = await res.json();
-      const usersList = Array.isArray(data)
-        ? data
-        : data?.users || data?.data || [];
-      setSubscribers(usersList);
-    } catch (error) {
-      console.error("Failed to load subscribers:", error);
-      setSubscribers([]);
-    }
-  };
-
-  const fetchStats = async () => {
-    try {
-      const res = await fetchWithAuth("/api/dashboard/stats");
-      if (!res.ok) throw new Error("Failed to fetch stats");
-      const data = await res.json();
-      console.log("Dashboard Stats:", data);
-      console.log("Tier Distribution:", data.tierDistribution);
-      setStats(data);
-      setTierKeys(Object.keys(data.tierDistribution || {}));
-    } catch (error) {
-      console.error("Error fetching dashboard stats:", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-    fetchStats();
-    fetchSubscribers();
-
-  }, []);
+  // Both requests start together and are cached (React Query), so coming
+  // back to the dashboard shows the last data at once instead of a spinner.
+  const { data: stats = null, isLoading: loading } = useQuery<DashboardStats | null>({
+    queryKey: ["dashboard-stats"],
+    queryFn: async () => {
+      try {
+        const res = await fetchWithAuth("/api/dashboard/stats");
+        if (!res.ok) throw new Error("Failed to fetch stats");
+        return (await res.json()) as DashboardStats;
+      } catch (error) {
+        console.error("Error fetching dashboard stats:", error);
+        return null;
+      }
+    },
+  });
+  const tierKeys = Object.keys(stats?.tierDistribution || {});
+  const { data: subscribers = [] } = useAuthUsers();
 
 
   if (loading) {
@@ -550,7 +529,7 @@ export default function DashboardPage() {
                   <p className="text-xs text-muted-foreground">
                     Refresh Interval
                   </p>
-                  <p className="text-sm font-medium">Every 6 hours</p>
+                  <p className="text-sm font-medium">Every 24 hours</p>
                 </div>
                 <div>
                   <p className="text-xs text-muted-foreground">

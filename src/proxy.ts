@@ -5,6 +5,7 @@ import {
   USER_COOKIE,
   authCookieOptions,
   jwtExpiry,
+  jwtIssuedAt,
   refreshKamanTokens,
 } from '@/lib/authTokens';
 
@@ -17,6 +18,22 @@ import {
 
 // Refresh this long before the access token expires
 const REFRESH_AHEAD_SECONDS = Number(process.env.AUTH_REFRESH_AHEAD_SECONDS) || 60;
+// Never refresh earlier than this, whatever the setting says. A huge
+// AUTH_REFRESH_AHEAD_SECONDS made every token look "about to expire", so
+// every page navigation and API call waited on a Kaman refresh round trip.
+const MAX_REFRESH_AHEAD_SECONDS = 300;
+
+/**
+ * Seconds before expiry at which to refresh: the setting, capped at 5 minutes
+ * and at a quarter of the token's lifetime (so a fresh token is never
+ * refreshed again straight away).
+ */
+function refreshAheadFor(accessToken: string, exp: number): number {
+  let ahead = Math.min(Math.max(REFRESH_AHEAD_SECONDS, 0), MAX_REFRESH_AHEAD_SECONDS);
+  const iat = jwtIssuedAt(accessToken);
+  if (iat !== null && exp > iat) ahead = Math.min(ahead, Math.floor((exp - iat) / 4));
+  return ahead;
+}
 
 // Login and logout manage the cookies themselves
 const SKIP_PATHS = ['/api/auth/login', '/api/auth/logout'];
@@ -29,7 +46,7 @@ export async function proxy(request: NextRequest) {
   if (!accessToken || !refreshToken) return NextResponse.next();
 
   const exp = jwtExpiry(accessToken);
-  if (exp === null || exp - Date.now() / 1000 > REFRESH_AHEAD_SECONDS) {
+  if (exp === null || exp - Date.now() / 1000 > refreshAheadFor(accessToken, exp)) {
     return NextResponse.next();
   }
 

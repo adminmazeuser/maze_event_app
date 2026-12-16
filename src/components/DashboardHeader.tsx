@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { User, LogOut } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
@@ -40,7 +41,9 @@ function getDisplayRole(roles: HeaderUserRole[]): string {
   return isAdmin ? "Admin" : "Subscriber";
 }
 
-export function DashboardHeader({ user, onSignOut }: DashboardHeaderProps) {
+// Memoised: the dashboard layout re-renders on every page change, but the
+// header only needs to when the user or sign-out handler changes.
+export const DashboardHeader = memo(function DashboardHeader({ user, onSignOut }: DashboardHeaderProps) {
   const router = useRouter();
   const displayRole = user ? getDisplayRole(user.roles) : "Subscriber";
   const avatarLetter = user?.email?.charAt(0).toUpperCase() ?? "?";
@@ -140,4 +143,4 @@ export function DashboardHeader({ user, onSignOut }: DashboardHeaderProps) {
       )}
     </header>
   );
-}
+});

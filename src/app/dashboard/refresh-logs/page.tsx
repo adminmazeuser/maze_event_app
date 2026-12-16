@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -52,12 +52,16 @@ interface RefreshLog {
 
 
 export default function RefreshLogsPage() {
-  const [refreshLogs, setRefreshLogs] = useState<RefreshLog[]>([]);
+  // Raw history rows from the API; event names are filled in at render time
+  // (below), so the history doesn't wait for, or re-fetch after, the names.
+  const [historyRows, setHistoryRows] = useState<any[]>([]);
   const [selectedEvent, setSelectedEvent] = useState<string>("all");
   const [selectedStatus, setSelectedStatus] = useState<string>("all");
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(true);
   const [eventMap, setEventMap] = useState<Record<string | number, string>>({});
+  // Names of ALL events (incl. Completed), so every log shows its event name
+  const [allEventNames, setAllEventNames] = useState<Record<string | number, string>>({});
 
   // Date filter states (default 3 days)
   const [startDate, setStartDate] = useState<string>(() => {
@@ -92,24 +96,36 @@ export default function RefreshLogsPage() {
   useEffect(() => {
     loadEvents(1);
     fetchAllScrapeLogs();
+
+    // The refresh cards only list Active/Upcoming events; the history needs
+    // the names of every event, including Completed ones.
+    fetchWithAuth("/api/events/list?includePast=true&limit=1000")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => {
+        const map: Record<string | number, string> = {};
+        (res?.data || []).forEach((event: { id: number; name: string }) => {
+          map[event.id] = event.name;
+        });
+        setAllEventNames(map);
+      })
+      .catch((err) => console.error("Failed to fetch event names", err));
   }, []);
 
   useEffect(() => {
-    // Build event map from loaded events
-    const map: Record<string | number, string> = {};
+    // Build event map from all event names plus the loaded refresh cards
+    const map: Record<string | number, string> = { ...allEventNames };
     events.forEach((event) => {
       map[event.id] = event.name;
     });
     setEventMap(map);
-  }, [events]);
+  }, [events, allEventNames]);
 
   useEffect(() => {
-    // Fetch history when date range or eventMap changes
-    // Only fetch if eventMap is populated (events have been loaded)
-    if (Object.keys(eventMap).length > 0) {
-      fetchRefreshHistory();
-    }
-  }, [startDate, endDate, eventMap]);
+    // Fetch history on load and when the date range changes, in parallel with
+    // the event lists (names are applied when rendering)
+    fetchRefreshHistory();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startDate, endDate]);
 
   const fetchAllScrapeLogs = useCallback(async () => {
     try {
@@ -316,27 +332,31 @@ export default function RefreshLogsPage() {
         logsData = [];
       }
 
-      // Transform API data to RefreshLog format
-      const transformedLogs: RefreshLog[] = logsData.map((log: any) => ({
+      setHistoryRows(logsData);
+    } catch (err) {
+      console.error("Failed to fetch refresh history", err);
+      setHistoryRows([]);
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  }, [startDate, endDate]);
+
+  // Transform API data to RefreshLog format (with the current event names)
+  const refreshLogs: RefreshLog[] = useMemo(
+    () =>
+      historyRows.map((log: any) => ({
         id: log.id,
         event_id: log.event_id,
-        event: eventMap[log.event_id] || `Event ${log.event_id}`,
+        // Logs outlive their event when it is deleted
+        event: eventMap[log.event_id] || `Deleted event (#${log.event_id})`,
         refreshedAt: new Date(log.scraped_at).toLocaleString("en-GB"),
         scrapedAt: log.scraped_at,
         status: log.changes_detected ? "changes" : "no_changes",
         summary: log.summary || (log.changes_detected ? "Changes detected" : "No changes detected"),
         changesDetected: log.changes_detected,
-      }));
-
-      setRefreshLogs(transformedLogs);
-      console.log("Loaded refresh history:", transformedLogs);
-    } catch (err) {
-      console.error("Failed to fetch refresh history", err);
-      setRefreshLogs([]);
-    } finally {
-      setIsLoadingHistory(false);
-    }
-  }, [startDate, endDate, eventMap]);
+      })),
+    [historyRows, eventMap],
+  );
 
   const filteredLogs = refreshLogs.filter((log) => {
     // Filter by event

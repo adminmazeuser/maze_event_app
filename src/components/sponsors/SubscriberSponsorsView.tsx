@@ -286,7 +286,7 @@ export function SubscriberSponsorsView() {
       {/* Fixed header */}
       <div className="flex-none px-6 pt-6 pb-4 border-b bg-background">
         <SponsorsPageHeader
-          title="Sponsors Profiles 2" 
+          title="Sponsors Profiles" 
           description="View detailed profiles for sponsors across your accessible events."
           view={view}
           onViewChange={setView}

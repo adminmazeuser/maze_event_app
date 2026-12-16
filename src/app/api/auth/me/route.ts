@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import { getCurrentUser, getToken } from '@/lib/auth';
-import { getKamanClient } from '@/lib/kaman';
+import { getCachedKamanUser, getCurrentUser, getToken } from '@/lib/auth';
+import { getKamanClient, isMockMode } from '@/lib/kaman';
 import type { User } from '@/types';
 
 export async function GET() {
@@ -9,6 +9,12 @@ export async function GET() {
 
     if (!token) {
       return NextResponse.json({ error: 'Not authenticated' }, { status: 401 });
+    }
+
+    // The token must still be valid (not expired / known to Kaman), not just present.
+    // Cached per token for a minute, so this adds no round trip on repeat calls.
+    if (!isMockMode() && !(await getCachedKamanUser(token))) {
+      return NextResponse.json({ error: 'Session expired' }, { status: 401 });
     }
 
     // Try cookie first

@@ -3,6 +3,7 @@ import type { sponsors } from "@prisma/client";
 import { prisma, Prisma, createWithNextId, nextId, isUniqueViolation, serialize } from "@/lib/prisma";
 import { getToken } from "@/lib/auth";
 import { runAgentWithUiTool, type AgentUiTool } from "@/lib/kamanAgent";
+import { AgentRunError, agentErrorFromException, agentErrorFromResult } from "@/lib/agentErrors";
 
 const SCRAPE_EXPERT_ID = process.env.SCRAPE_EXPERT_ID || "8ebbe405-28b4-4379-9e6a-d74b98df1cbf";
 
@@ -205,8 +206,19 @@ export async function POST(request: NextRequest) {
     // =====================================================
     // SCRAPE SPONSORS USING AI AGENT
     // =====================================================
-    const extractedSponsors = await extractSponsorsViaAgent(token, sponsorUrl);
-    //  const extractedSponsors = sponsorsData.sponsors;
+    // An agent failure (credits, login, timeout, …) is returned as an error
+    // with its real reason, and no scrape log is written for it.
+    let extractedSponsors: ExtractedSponsor[];
+    try {
+      extractedSponsors = await extractSponsorsViaAgent(token, sponsorUrl);
+    } catch (error) {
+      const agentError = agentErrorFromException("Scraper", error);
+      console.error(`[Scrape] Agent failed for event ${eventId}: ${agentError.message}`);
+      return NextResponse.json(
+        { error: agentError.message, reason: agentError.reason },
+        { status: agentError.status },
+      );
+    }
     console.log(`[Scrape] Extracted sponsors=${extractedSponsors.length}`);
 
     const now = new Date();
@@ -449,6 +461,10 @@ async function saveScrapeLog(
  * Sends the URL to the agent and receives structured sponsor data through
  * the return_sponsors uiTool.
  */
+/**
+ * Returns the sponsors the agent found (possibly none). Throws an
+ * AgentRunError when the agent could not run or returned no result.
+ */
 async function extractSponsorsViaAgent(
   token: string | null | undefined,
   url: string,
@@ -456,7 +472,7 @@ async function extractSponsorsViaAgent(
   console.log(`[Scrape:Agent] START | agent=${SCRAPE_EXPERT_ID} | url=${url}`);
 
   try {
-    const { toolArgs, text } = await runAgentWithUiTool<{ sponsors?: unknown }>({
+    const run = await runAgentWithUiTool<{ sponsors?: unknown }>({
       token,
       agentId: SCRAPE_EXPERT_ID,
       prompt: EXTRACTION_PROMPT.replace("{URL}", url),
@@ -467,12 +483,12 @@ async function extractSponsorsViaAgent(
       label: "[Scrape:Agent]",
     });
 
-    const sponsors = toolArgs?.sponsors;
+    const sponsors = run.toolArgs?.sponsors;
     if (!Array.isArray(sponsors)) {
       console.warn(
-        `[Scrape:Agent] return_sponsors was not called with a sponsors array. Agent said: ${text.slice(0, 500)}`,
+        `[Scrape:Agent] return_sponsors was not called with a sponsors array. error=${run.error ?? "-"} | Agent said: ${run.text.slice(0, 500)}`,
       );
-      return [];
+      throw agentErrorFromResult("Scraper", run);
     }
 
     // Map the four return_sponsors fields; "" / missing → undefined (stored as NULL)
@@ -518,6 +534,6 @@ async function extractSponsorsViaAgent(
     return extracted;
   } catch (error: any) {
     console.error(`[Scrape:Agent] Failed:`, error?.message);
-    return [];
+    throw error instanceof AgentRunError ? error : agentErrorFromException("Scraper", error);
   }
 }
