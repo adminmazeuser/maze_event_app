@@ -16,7 +16,7 @@ export function EventsHeader({ onRefresh, refreshing, onAddEvent }: EventsHeader
   <div>
     <h1 className="text-3xl font-bold tracking-tight">Events</h1>
     <p className="text-muted-foreground">
-      Manage your events and their sponsor portal links.
+      Manage your events and their sponsor portal links.2
     </p>
   </div>
 
