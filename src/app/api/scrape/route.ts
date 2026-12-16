@@ -5,6 +5,9 @@ import { getToken } from "@/lib/auth";
 import { runAgentWithUiTool, type AgentUiTool } from "@/lib/kamanAgent";
 import { AgentRunError, agentErrorFromException, agentErrorFromResult } from "@/lib/agentErrors";
 
+/** Summary prefix of an event's first scrape log (status "No Changes") */
+const FIRST_SCRAPE_PREFIX = "First scrape. ";
+
 const SCRAPE_EXPERT_ID = process.env.SCRAPE_EXPERT_ID || "8ebbe405-28b4-4379-9e6a-d74b98df1cbf";
 
 interface ExtractedSponsor {
@@ -171,7 +174,7 @@ export async function POST(request: NextRequest) {
     // =====================================================
     // FETCH EVENT + EXISTING SPONSORS
     // =====================================================
-    const [event, existingSponsors] = await Promise.all([
+    const [event, existingSponsors, previousLog] = await Promise.all([
       validEventId
         ? prisma.events.findUnique({
             where: { id: eventId },
@@ -179,6 +182,10 @@ export async function POST(request: NextRequest) {
           })
         : null,
       validEventId ? prisma.sponsors.findMany({ where: { event_id: eventId } }) : [],
+      // Any earlier scrape log for this event? None = this is its first scrape
+      validEventId
+        ? prisma.scrape_logs.findFirst({ where: { event_id: eventId }, select: { id: true } })
+        : null,
     ]);
 
     // Event not found
@@ -375,13 +382,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const changesDetected = summaryParts.length > 0;
+    // The event's first scrape in the logs is the starting point, so it is
+    // never "Changes". From the second scrape on, "Changes" means something
+    // differs from the sponsors saved before (added, updated or removed).
+    const isFirstScrape = !previousLog;
+    const changesDetected = !isFirstScrape && summaryParts.length > 0;
 
-    const summary = changesDetected
-      ? summaryParts.join(". ")
-      : "No changes detected.";
+    const summary = isFirstScrape
+      ? `${FIRST_SCRAPE_PREFIX}${summaryParts.length > 0 ? summaryParts.join(". ") : "No changes detected."}`
+      : changesDetected
+        ? summaryParts.join(". ")
+        : "No changes detected.";
 
-    console.log(`[Scrape] Summary=${summary}`);
+    console.log(`[Scrape] First scrape=${isFirstScrape} | Summary=${summary}`);
 
     // =====================================================
     // SAVE SCRAPE LOG + FETCH FINAL SPONSOR LIST
