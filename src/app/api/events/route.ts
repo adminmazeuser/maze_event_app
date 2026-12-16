@@ -1,4 +1,4 @@
-import { after, NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { prisma, createWithNextId, serialize, toDate, Prisma } from "@/lib/prisma";
 import { getToken, getCachedKamanUser } from "@/lib/auth";
 import { decodeJWT } from "@/util";
@@ -448,57 +448,12 @@ export async function POST(request: NextRequest) {
       id: newId,
     };
 
-    // New event with a sponsors link → scrape it right away, in the background
-    const scrapeQueued =
-      insertResult && typeof body.sponsors_portal_link === "string" && body.sponsors_portal_link.trim() !== "";
-    if (scrapeQueued) {
-      scrapeNewEventInBackground(request, newId);
-    }
-
-    return NextResponse.json({ valueData, insertResult, scrapeQueued }, { status: 201 });
+    // The Events page starts the sponsor scrape itself after this response
+    return NextResponse.json({ valueData, insertResult }, { status: 201 });
   } catch (error) {
     console.error("Error creating event:", error);
     return NextResponse.json({ error: "Failed to create event" }, { status: 500 });
   }
-}
-
-/**
- * Scrape a newly created event's sponsors in the background.
- * Runs after the POST response is sent (Next.js `after`), so creating the
- * event never waits for or fails because of the scrape. It goes through
- * /api/scrape, the same path the Scrape button and scrape-all use, with the
- * creator's cookies so the scrape runs as that user.
- */
-function scrapeNewEventInBackground(request: NextRequest, eventId: number) {
-  const cookie = request.headers.get("cookie") || "";
-  const scrapeUrl = new URL("/api/scrape", request.nextUrl.origin).toString();
-
-  after(async () => {
-    const startedAt = Date.now();
-    try {
-      console.log(`[Events POST] Auto-scrape started for event ${eventId}`);
-      const res = await fetch(scrapeUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Cookie: cookie },
-        body: JSON.stringify({ event_id: eventId }),
-      });
-      const data = await res.json().catch(() => ({}));
-      const seconds = Math.round((Date.now() - startedAt) / 1000);
-      if (!res.ok) {
-        console.error(
-          `[Events POST] Auto-scrape failed for event ${eventId} (${res.status}, ${seconds}s):`,
-          data?.error || res.statusText,
-        );
-        return;
-      }
-      const c = data?.changes || {};
-      console.log(
-        `[Events POST] Auto-scrape done for event ${eventId} in ${seconds}s: added=${c.added ?? 0}, modified=${c.modified ?? 0}, removed=${c.removed ?? 0}`,
-      );
-    } catch (error: any) {
-      console.error(`[Events POST] Auto-scrape error for event ${eventId}:`, error?.message || error);
-    }
-  });
 }
 
 // PUT: Update an existing event
