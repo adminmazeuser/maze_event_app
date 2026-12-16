@@ -109,7 +109,19 @@ const createEvent = async (eventData: any) => {
     const errorData = await response.json();
     throw new Error(errorData.error || "Failed to create event");
   }
-  return response.json();
+  const result = await response.json();
+
+  // Event created successfully: scrape its sponsors (same call as the Scrape
+  // button), only when it has a sponsors link. Not awaited, because a scrape
+  // takes minutes; the running scrape is returned as `scrape` so the page can
+  // show "Scraping…" and the result.
+  const newId = result?.valueData?.id;
+  const sponsorsLink =
+    typeof eventData?.sponsors_portal_link === "string" ? eventData.sponsors_portal_link.trim() : "";
+  if (result?.insertResult === true && newId && sponsorsLink) {
+    result.scrape = scrapeEvent(newId);
+  }
+  return result;
 };
 
 const updateEvent = async (eventData: any) => {
@@ -218,11 +230,15 @@ export function AdminEventsView() {
   };
 
   /**
-   * After an event is created, scrape its sponsors from here (the browser),
-   * the same call as the Scrape button. Not awaited by the form: the dialog
-   * closes right away and the row shows "Scraping…" until it finishes.
+   * Follow the sponsor scrape that createEvent started for a new event: the
+   * row shows "Scraping…" until it finishes, then a message shows the result.
+   * Not awaited by the form, so the dialog closes right away.
    */
-  const scrapeNewEvent = async (eventId: string | number, eventName: string) => {
+  const scrapeNewEvent = async (
+    eventId: string | number,
+    eventName: string,
+    scrape: Promise<{ changes?: { added?: number; modified?: number; removed?: number } }>,
+  ) => {
     const key = String(eventId);
     const setScraping = (on: boolean) =>
       setAutoScrapingIds((prev) => {
@@ -235,7 +251,7 @@ export function AdminEventsView() {
     setScraping(true);
     toast.info(`Scraping sponsors for "${eventName}". This can take a few minutes.`);
     try {
-      const result = await scrapeEvent(eventId);
+      const result = await scrape;
       const changes = result?.changes || {};
       toast.success(
         `Sponsors scraped for "${eventName}": ${changes.added ?? 0} added, ${changes.modified ?? 0} updated, ${changes.removed ?? 0} removed`,
@@ -448,10 +464,9 @@ export function AdminEventsView() {
 
         toast.success("Event created successfully");
 
-        // Event saved: now scrape its sponsors (only when it has a sponsors link)
-        const newId = result?.valueData?.id;
-        if (newId && formData.sponsorsPortalLink?.trim()) {
-          void scrapeNewEvent(newId, formData.name);
+        // createEvent started the sponsor scrape (event has a sponsors link)
+        if (result?.scrape) {
+          void scrapeNewEvent(result.valueData.id, formData.name, result.scrape);
         }
       }
       await invalidateEvents();
