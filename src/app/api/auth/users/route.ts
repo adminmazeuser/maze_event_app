@@ -85,10 +85,12 @@ export async function GET(
     // =====================================================
     // TOKEN
     // =====================================================
+    console.log("=============user get")
     const kamanToken =
       process.env.KAMAN_API_KEY;
-
+    console.log( process.env.KAMAN_API_KEY,"============= process.env.KAMAN_API_KEY")
     if (!kamanToken) {
+      console.log("===============> KAMAN_API_KEY not configured");
       return NextResponse.json(
         {
           error:
