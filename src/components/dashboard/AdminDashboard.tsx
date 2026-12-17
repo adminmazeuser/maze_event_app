@@ -14,7 +14,7 @@ import {
   Loader2,
   Star,
 } from "lucide-react";
-import { cn, fetchWithAuth } from "@/lib/utils";
+import { cn, fetchWithAuth, parseDbTimestamp } from "@/lib/utils";
 import { useRouter } from "next/navigation";
 import {
   PieChart,
@@ -108,7 +108,7 @@ export default function DashboardPage() {
 
   const lastScrape =
     stats.recentLogs.length > 0
-      ? new Date(stats.recentLogs[0].scraped_at).toLocaleString()
+      ? parseDbTimestamp(stats.recentLogs[0].scraped_at).toLocaleString()
       : "N/A";
 
   const activeSubscribers = subscribers.filter(
@@ -480,7 +480,7 @@ export default function DashboardPage() {
                               {log.summary}
                             </p>
                             <p className="text-xs text-muted-foreground mt-1">
-                              {new Date(log.scraped_at).toLocaleString()}
+                              {parseDbTimestamp(log.scraped_at).toLocaleString()}
                             </p>
                           </div>
                         </div>

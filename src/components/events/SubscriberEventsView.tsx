@@ -25,12 +25,13 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { CalendarDays, Info, Sparkles } from "lucide-react";
-import { fetchWithAuth } from "@/lib/utils";
+import { fetchWithAuth, parseDbTimestamp } from "@/lib/utils";
 import { EventPagination } from "@/components/events/EventPagination";
 import { EventsMultiSelect } from "@/components/events/EventsMultiSelect";
 import { getTierConfig } from "@/lib/tierStyles";
 import { useEventFilters } from "@/hooks/useEventFilters";
 import { useRef } from "react";
+import { eventsApiUrl } from "@/lib/eventsApi";
 
 const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
 const DEFAULT_PAGE_SIZE = PAGE_SIZE_OPTIONS[0];
@@ -104,7 +105,7 @@ export function SubscriberEventsView() {
   const { data, isLoading, isFetching } = useQuery<EventsApiResponse>({
     queryKey: ["subscriber-events", queryString],
     queryFn: async () => {
-      const res = await fetchWithAuth(`/api/events?${queryString}`);
+      const res = await fetchWithAuth(eventsApiUrl("subscriber", queryString));
       if (!res.ok) throw new Error("Failed to fetch events");
       return res.json();
     },
@@ -372,7 +373,7 @@ export function SubscriberEventsView() {
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground">
                         {sponsor.updated_at
-                          ? new Date(sponsor.updated_at).toLocaleDateString()
+                          ? parseDbTimestamp(sponsor.updated_at).toLocaleDateString()
                           : "—"}
                       </TableCell>
                       <TableCell>

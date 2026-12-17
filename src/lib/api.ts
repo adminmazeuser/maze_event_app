@@ -1,4 +1,5 @@
 import { fetchWithAuth } from "./utils";
+import { eventsApiUrl } from "./eventsApi";
 
 type FetchEventsParams = {
   role?: string;
@@ -48,7 +49,8 @@ export async function fetchEventsApiforSubscribe(
     }
 
     // Final URL
-    const url = `/api/events?${queryParams.toString()}`;
+    // Admin events list (used by the Refresh Logs page, admins only)
+    const url = eventsApiUrl("admin", queryParams);
 
     console.log("API URL:", url);
 

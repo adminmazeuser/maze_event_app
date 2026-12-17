@@ -7,6 +7,12 @@ import { getCachedKamanUser, getToken } from "@/lib/auth";
 const sponsorNameLike = (term: string) =>
   Prisma.sql`LOWER(COALESCE(s.mapped_sponsor_name, s.name)) LIKE LOWER(${`%${term}%`})`;
 
+/**
+ * GET /api/sponsors/subscriber: the logged-in subscriber's sponsors (sponsors
+ * of the events they subscribed to). Same logic as the old
+ * /api/events-with-sponsors. Filters (unchanged): page, limit, sponsors, search
+ * Subscribers only.
+ */
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
@@ -107,7 +113,7 @@ export async function GET(request: NextRequest) {
       },
     });
   } catch (error: any) {
-    console.error("[Events With Sponsors GET] Error:", error);
+    console.error("[Sponsors Subscriber GET] Error:", error);
 
     return NextResponse.json(
       {

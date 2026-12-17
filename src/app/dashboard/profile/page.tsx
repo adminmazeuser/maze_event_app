@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { isAdminRole } from "@/lib/roleUtils";
+import { eventsApiUrl } from "@/lib/eventsApi";
 
 interface RoleEntry {
   id: number;
@@ -105,7 +106,7 @@ export default function ProfilePage() {
     const fetchSubscribed = async () => {
       setEventsLoading(true);
       try {
-        const res = await fetch(`/api/events?role=subscriber&limit=100`);
+        const res = await fetch(eventsApiUrl("subscriber", "limit=100"));
         if (!res.ok) return;
         const data = await res.json();
         const rows: SubscribedSponsor[] = data.data || [];

@@ -40,6 +40,7 @@ import {
 import { cn, fetchWithAuth } from "@/lib/utils";
 import { SponsorsPageHeader } from "./SponsorsPageHeader";
 import { SponsorsFilters } from "./SponsorsFilters";
+import { sponsorsApiUrl } from "@/lib/sponsorsApi";
 import { EventPagination } from "@/components/events/EventPagination";
 
 interface Event {
@@ -133,7 +134,7 @@ export function SubscriberSponsorsView() {
     queryKey: ["subscriber-sponsors", subscriberQueryString],
     queryFn: async () => {
       const res = await fetchWithAuth(
-        `/api/events-with-sponsors?${subscriberQueryString}`,
+        sponsorsApiUrl("subscriber", subscriberQueryString),
       );
       if (!res.ok)
         return { sponsors: [], pagination: { total: 0, totalPages: 0 } };
@@ -183,7 +184,7 @@ export function SubscriberSponsorsView() {
       query.set("page", String(sponsorsOptionsPage));
       query.set("limit", "50");
       const res = await fetchWithAuth(
-        `/api/events-with-sponsors?${query.toString()}`,
+        sponsorsApiUrl("subscriber", query),
       );
       if (!res.ok) return;
       const data = await res.json();

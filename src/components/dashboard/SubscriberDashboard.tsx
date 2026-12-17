@@ -6,7 +6,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Calendar, Users, Bell, CreditCard, AlertTriangle, Star, Clock, Loader2 } from "lucide-react";
 import { getUserFromCookie } from "@/lib/getUserFromCookie";
-import { fetchWithAuth } from "@/lib/utils";
+import { fetchWithAuth, parseDbTimestamp } from "@/lib/utils";
+import { sponsorsApiUrl } from "@/lib/sponsorsApi";
 
 export default function SubscriberDashboard() {
   const [user] = useState(() => getUserFromCookie());
@@ -86,7 +87,7 @@ console.log(stats,"==========>>>>");
     // fetch subscriber's events (via events-with-sponsors which returns sponsors with event info)
     const loadTrackedEvents = async () => {
       try {
-        const res = await fetchWithAuth("/api/events-with-sponsors?role=subscriber&limit=10000");
+        const res = await fetchWithAuth(sponsorsApiUrl("subscriber", "limit=10000"));
         if (!res.ok) return;
         const data = await res.json();
         const sponsors = data.sponsors || [];
@@ -391,8 +392,8 @@ console.log(stats,"==========>>>>");
               const changed = sponsorRows.filter((s: any) => !!s.changed);
               // sort by scraped_at desc (prefer scraped_at timestamp)
               changed.sort((a: any, b: any) => {
-                const ta = new Date(a.scraped_at || 0).getTime();
-                const tb = new Date(b.scraped_at || 0).getTime();
+                const ta = parseDbTimestamp(a.scraped_at || 0).getTime();
+                const tb = parseDbTimestamp(b.scraped_at || 0).getTime();
                 return tb - ta;
               });
               const top = changed.slice(0, 2);
@@ -430,7 +431,7 @@ console.log(stats,"==========>>>>");
                         </span>
                         <div className="text-xs text-muted-foreground">
                           {s.scraped_at
-                            ? new Date(s.scraped_at).toLocaleDateString()
+                            ? parseDbTimestamp(s.scraped_at).toLocaleDateString()
                             : ""}
                         </div>
                       </div>
@@ -480,7 +481,7 @@ console.log(stats,"==========>>>>");
                         {/* <div className="text-xs text-muted-foreground mt-2">{it.summary}</div> */}
                       </div>
                       <div className="text-xs text-muted-foreground ml-4">
-                        {new Date(it.scraped_at).toLocaleString()}
+                        {parseDbTimestamp(it.scraped_at).toLocaleString()}
                       </div>
                     </div>
                     <div className="border-t my-3" />

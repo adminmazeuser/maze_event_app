@@ -48,6 +48,8 @@ import { EventsHeader } from "./EventsHeader";
 import { EventsFilters } from "./EventsFilters";
 import { EventFormDialog } from "./EventFormDialog";
 import { EventSponsorsSheet } from "./EventSponsorsSheet";
+import { eventsApiUrl } from "@/lib/eventsApi";
+import { sponsorsApiUrl } from "@/lib/sponsorsApi";
 
 interface AdminEvent {
   id: string | number;
@@ -156,7 +158,7 @@ const fetchSponsorsForEvent = async (
   limit: number = SHEET_SPONSORS_PAGE_SIZE,
 ): Promise<{ data: AdminSponsor[]; total: number }> => {
   const response = await fetchWithAuth(
-    `/api/sponsors?event_id=${eventId}&page=${page}&limit=${limit}`,
+    sponsorsApiUrl("admin", `event_id=${eventId}&page=${page}&limit=${limit}`),
   );
   if (!response.ok) return { data: [], total: 0 };
   const json = await response.json();
@@ -212,7 +214,7 @@ export function AdminEventsView() {
   /** Re-fetch one event and replace it in the cached table pages. */
   const refreshEventRow = async (eventId: string | number) => {
     const res = await fetchWithAuth(
-      `/api/events?eventIds=${eventId}&includePast=true&role=admin&page=1&limit=1`,
+      eventsApiUrl("admin", `eventIds=${eventId}&includePast=true&page=1&limit=1`),
     );
     if (!res.ok) return;
     const fresh: AdminEvent | undefined = (await res.json())?.data?.[0];
@@ -304,14 +306,13 @@ export function AdminEventsView() {
       const params = new URLSearchParams({
         page: String(page),
         limit: String(pageSize),
-        role: "admin",
       });
       if (debouncedSearch) params.set("search", debouncedSearch);
       // "All" = every event (Upcoming, Active and Completed), newest first;
       // otherwise only the chosen status
       if (filterStatus !== "all") params.set("status", filterStatus);
       else params.set("includePast", "true");
-      const res = await fetchWithAuth(`/api/events?${params.toString()}`);
+      const res = await fetchWithAuth(eventsApiUrl("admin", params));
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || "Failed to fetch events");

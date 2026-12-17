@@ -22,7 +22,7 @@ import {
 import { RefreshCw, AlertTriangle, CheckCircle, Clock, Loader2, Calendar } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { fetchEventsApiforSubscribe } from "@/lib/api";
-import { fetchWithAuth } from "@/lib/utils";
+import { fetchWithAuth, localDateKey, parseDbTimestamp } from "@/lib/utils";
 import { toast } from "sonner";
 import { EventPagination } from "@/components/events/EventPagination";
 
@@ -67,13 +67,13 @@ export default function RefreshLogsPage() {
   const [startDate, setStartDate] = useState<string>(() => {
     const date = new Date();
     date.setDate(date.getDate() - 2); // 2 days ago (default 3 days = today, yesterday, day before)
-    return date.toISOString().split('T')[0];
+    return localDateKey(date);
   });
   const [endDate, setEndDate] = useState<string>(() => {
-    return new Date().toISOString().split('T')[0]; // today
+    return localDateKey(); // today (local date, not UTC)
   });
   // Today's date used to prevent selecting future dates
-  const today = new Date().toISOString().split('T')[0];
+  const today = localDateKey();
 
   // Manual Refresh by Event states
   const [events, setEvents] = useState<Event[]>([]);
@@ -149,7 +149,7 @@ export default function RefreshLogsPage() {
         // Since API returns sorted by date (most recent first), we only keep the first occurrence of each event_id
         logsData.forEach((log: any) => {
           if (log.event_id && !logsMap[log.event_id] && log.scraped_at) {
-            const formattedDate = new Date(log.scraped_at).toLocaleDateString("en-GB", {
+            const formattedDate = parseDbTimestamp(log.scraped_at).toLocaleDateString("en-GB", {
               day: "2-digit",
               month: "short",
               year: "numeric",
@@ -160,7 +160,7 @@ export default function RefreshLogsPage() {
           
           // Track the most recent scrape time across all events
           if (log.scraped_at) {
-            const scrapedDate = new Date(log.scraped_at);
+            const scrapedDate = parseDbTimestamp(log.scraped_at);
             if (!mostRecentDate || scrapedDate > mostRecentDate) {
               mostRecentDate = scrapedDate;
             }
@@ -349,7 +349,7 @@ export default function RefreshLogsPage() {
         event_id: log.event_id,
         // Logs outlive their event when it is deleted
         event: eventMap[log.event_id] || `Deleted event (#${log.event_id})`,
-        refreshedAt: new Date(log.scraped_at).toLocaleString("en-GB"),
+        refreshedAt: parseDbTimestamp(log.scraped_at).toLocaleString("en-GB"),
         scrapedAt: log.scraped_at,
         status: log.changes_detected ? "changes" : "no_changes",
         summary: log.summary || (log.changes_detected ? "Changes detected" : "No changes detected"),
@@ -371,13 +371,12 @@ export default function RefreshLogsPage() {
       return false;
     }
     // Filter by date range (client-side safety check)
-    const logDate = log.scrapedAt ? new Date(log.scrapedAt).toISOString().split('T')[0] : null;
+    // Compare local calendar dates (a 01:14 IST scrape belongs to that day, not the UTC day before)
+    const logDate = log.scrapedAt ? localDateKey(parseDbTimestamp(log.scrapedAt)) : null;
     if (!logDate) {
       return false;
     }
-    const start = new Date(startDate).toISOString().split('T')[0];
-    const end = new Date(endDate).toISOString().split('T')[0];
-    if (logDate < start || logDate > end) {
+    if (logDate < startDate || logDate > endDate) {
       return false;
     }
     return true;

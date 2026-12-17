@@ -52,6 +52,7 @@ import { toast } from "sonner";
 import { EventPagination } from "@/components/events/EventPagination";
 import { SponsorsPageHeader } from "./SponsorsPageHeader";
 import { SponsorsFilters } from "./SponsorsFilters";
+import { sponsorsApiUrl } from "@/lib/sponsorsApi";
 import {
   Tooltip,
   TooltipContent,
@@ -194,7 +195,7 @@ export function AdminSponsorsView() {
   const { data: sponsorsData, isLoading: loading } = useQuery({
     queryKey: sponsorsQueryKey,
     queryFn: async () => {
-      const res = await fetchWithAuth(`/api/sponsors?${sponsorsQueryString}`);
+      const res = await fetchWithAuth(sponsorsApiUrl("admin", sponsorsQueryString));
       if (!res.ok) {
         return { data: [], pagination: { page: 1, total: 0, limit: pageSize } };
       }
@@ -232,7 +233,7 @@ export function AdminSponsorsView() {
         if (debouncedSponsorDropdownSearch) {
           query.set("name", debouncedSponsorDropdownSearch);
         }
-        const res = await fetchWithAuth(`/api/sponsors?${query.toString()}`);
+        const res = await fetchWithAuth(sponsorsApiUrl("admin", query));
         if (!res.ok) return;
         const data = await res.json();
         const rows: Sponsor[] = data.data || [];
@@ -372,7 +373,7 @@ export function AdminSponsorsView() {
         params.append("limit", String(MERGE_DROPDOWN_LIMIT));
         params.append("page", String(pageNumber));
 
-        const res = await fetchWithAuth(`/api/sponsors?${params.toString()}`);
+        const res = await fetchWithAuth(sponsorsApiUrl("admin", params));
         if (res.ok) {
           const data = await res.json();
           const total = data.pagination?.total ?? 0;
