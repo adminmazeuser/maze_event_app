@@ -12,7 +12,7 @@ const nextConfig = {
   transpilePackages: ['@yoctotta/kaman-connector'],
   // Proxy to Marketplace (which proxies to Kaman Agent) to avoid CORS issues
   async rewrites() {
-    const marketplaceUrl = process.env.KAMAN_API_URL || 'https://app32.kaman.ai';
+    const marketplaceUrl = process.env.KAMAN_API_URL || 'https://app.camaan.ai';
     return [
       {
         // Proxy all /api/agent/* requests to Marketplace

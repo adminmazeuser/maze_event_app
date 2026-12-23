@@ -8,7 +8,7 @@
  * events switch at local midnight, not UTC midnight.
  */
 
-import { prisma } from "./prisma";
+import { formatDate, sql, updateRows } from "./kdlDb";
 
 export const EVENT_TIMEZONE = process.env.EVENT_TIMEZONE || "Asia/Kolkata";
 
@@ -33,31 +33,32 @@ export interface EventStatusSyncResult {
 
 /**
  * Set every event's status from its dates. Only rows whose status is
- * different are written, in one transaction.
+ * different are written. Dates are "YYYY-MM-DD" text, so they compare as dates.
  */
 export async function syncEventStatuses(now = new Date()): Promise<EventStatusSyncResult> {
-  const today = todayInEventTimezone(now);
+  const today = formatDate(todayInEventTimezone(now));
 
-  const [upcoming, active, completed] = await prisma.$transaction([
-    prisma.events.updateMany({
-      where: { start_date: { gt: today }, end_date: { gte: today }, status: { not: "Upcoming" } },
-      data: { status: "Upcoming" },
-    }),
-    prisma.events.updateMany({
-      where: { start_date: { lte: today }, end_date: { gte: today }, status: { not: "Active" } },
-      data: { status: "Active" },
-    }),
-    prisma.events.updateMany({
-      where: { end_date: { lt: today }, status: { not: "Completed" } },
-      data: { status: "Completed" },
-    }),
-  ]);
+  const upcoming = await updateRows(
+    "events",
+    { status: "Upcoming" },
+    sql`start_date > ${today} AND end_date >= ${today} AND status <> 'Upcoming'`,
+  );
+  const active = await updateRows(
+    "events",
+    { status: "Active" },
+    sql`start_date <= ${today} AND end_date >= ${today} AND status <> 'Active'`,
+  );
+  const completed = await updateRows(
+    "events",
+    { status: "Completed" },
+    sql`end_date < ${today} AND status <> 'Completed'`,
+  );
 
   return {
-    today: today.toISOString().slice(0, 10),
-    upcoming: upcoming.count,
-    active: active.count,
-    completed: completed.count,
-    total: upcoming.count + active.count + completed.count,
+    today,
+    upcoming,
+    active,
+    completed,
+    total: upcoming + active + completed,
   };
 }

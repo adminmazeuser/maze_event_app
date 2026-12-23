@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { prisma, serialize } from "@/lib/prisma";
+import { query, sql, userIdValue } from "@/lib/kdlDb";
 import { getToken } from "@/lib/auth";
 import { decodeJWT } from "@/util";
 
@@ -28,14 +28,13 @@ export async function GET() {
         // Event counts by status (one GROUP BY instead of four counts)
         (async () => {
           try {
-            const groups = await prisma.events.groupBy({
-              by: ["status"],
-              _count: { _all: true },
-            });
+            const groups = await query<{ status: string | null; count: number }>(
+              sql`SELECT status, COUNT(*) AS count FROM events GROUP BY status`,
+            );
             const countFor = (status: string) =>
-              groups.find((g) => g.status === status)?._count._all ?? 0;
+              Number(groups.find((g) => g.status === status)?.count ?? 0);
             return {
-              totalEvents: groups.reduce((sum, g) => sum + g._count._all, 0),
+              totalEvents: groups.reduce((sum, g) => sum + Number(g.count), 0),
               activeEvents: countFor("Active"),
               upcomingEvents: countFor("Upcoming"),
               completedEvents: countFor("Completed"),
@@ -49,13 +48,12 @@ export async function GET() {
         // Sponsor counts (total and changed) in one GROUP BY
         (async () => {
           try {
-            const groups = await prisma.sponsors.groupBy({
-              by: ["changed"],
-              _count: { _all: true },
-            });
+            const groups = await query<{ changed: boolean | null; count: number }>(
+              sql`SELECT changed, COUNT(*) AS count FROM sponsors GROUP BY changed`,
+            );
             return {
-              totalSponsors: groups.reduce((sum, g) => sum + g._count._all, 0),
-              changedSponsors: groups.find((g) => g.changed === true)?._count._all ?? 0,
+              totalSponsors: groups.reduce((sum, g) => sum + Number(g.count), 0),
+              changedSponsors: Number(groups.find((g) => g.changed === true)?.count ?? 0),
             };
           } catch (err) {
             console.warn("Failed to fetch sponsor counts", err);
@@ -67,17 +65,17 @@ export async function GET() {
         (async () => {
           const dist: Record<string, number> = {};
           try {
-            const rows = await prisma.$queryRaw<{ tier_name: string | null; count: bigint }[]>`
+            const rows = await query<{ tier_name: string | null; count: number }>(sql`
               WITH sponsor_tiers AS (
                 SELECT DISTINCT
                   s.id AS sponsor_id,
                   COALESCE(direct_tier.tier_name, mapped_tier.tier_name) AS tier_name
-                FROM "public"."sponsors" s
-                LEFT JOIN "public"."tiers" direct_tier
+                FROM sponsors s
+                LEFT JOIN tiers direct_tier
                   ON LOWER(TRIM(s.tier)) = LOWER(TRIM(direct_tier.tier_name))
-                LEFT JOIN "public"."mapping_tier_name" m
+                LEFT JOIN mapping_tier_name m
                   ON LOWER(TRIM(s.tier)) = LOWER(TRIM(m.found_name))
-                LEFT JOIN "public"."tiers" mapped_tier
+                LEFT JOIN tiers mapped_tier
                   ON mapped_tier.id = m.tier_id
               )
               SELECT
@@ -86,7 +84,7 @@ export async function GET() {
               FROM sponsor_tiers
               GROUP BY COALESCE(tier_name, 'Others')
               ORDER BY count DESC
-            `;
+            `);
             for (const row of rows) {
               if (!row?.tier_name) continue;
               dist[row.tier_name] = Number(row.count) || 0;
@@ -100,7 +98,7 @@ export async function GET() {
         // Five most recent scrape logs with their event
         (async () => {
           try {
-            const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
+            return await query(sql`
               SELECT
                 sl.id,
                 sl.event_id,
@@ -111,12 +109,11 @@ export async function GET() {
                 e.name AS event_name,
                 e.status AS event_status,
                 e.location AS event_location
-              FROM "public"."scrape_logs" sl
-              LEFT JOIN "public"."events" e ON sl.event_id = e.id
+              FROM scrape_logs sl
+              LEFT JOIN events e ON sl.event_id = e.id
               ORDER BY sl.scraped_at DESC
               LIMIT 5
-            `;
-            return serialize<any[]>(rows);
+            `);
           } catch (err) {
             console.warn("Failed to fetch scrape logs", err);
             return [] as any[];
@@ -127,7 +124,7 @@ export async function GET() {
         (async () => {
           if (!userId) return { ids: [] as number[], events: [] as any[] };
           try {
-            const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
+            const events = await query(sql`
               SELECT
                 ue.event_id,
                 e.id,
@@ -135,12 +132,11 @@ export async function GET() {
                 e.status,
                 e.location,
                 e.description
-              FROM "public"."user_events" ue
-              LEFT JOIN "public"."events" e ON ue.event_id = e.id
-              WHERE ue.user_id = ${String(userId)}
+              FROM user_events ue
+              LEFT JOIN events e ON ue.event_id = e.id
+              WHERE ue.user_id = ${userIdValue(userId)}
               LIMIT 10000
-            `;
-            const events = serialize<any[]>(rows);
+            `);
             return { ids: events.map((r) => Number(r.event_id)), events };
           } catch (err) {
             console.warn("Failed to fetch user events", err);

@@ -8,43 +8,34 @@
  * unchanged.
  */
 
-import { prisma, serialize, toDate, Prisma } from "@/lib/prisma";
+import { Sql, containsIgnoreCase, formatDate, join, query, sql, toDate, userIdValue } from "@/lib/kdlDb";
 import { getToken, getCachedKamanUser } from "@/lib/auth";
 import { decodeJWT } from "@/util";
 
 const ALLOWED_STATUSES = ["Active", "Upcoming", "Completed"];
 
-const eventSelect = {
-  id: true,
-  name: true,
-  description: true,
-  start_date: true,
-  end_date: true,
-  location: true,
-  sponsors_portal_link: true,
-  isFree: true,
-  status: true,
-  created_at: true,
-} as const;
+const EVENT_COLUMNS = sql`id, name, description, start_date, end_date, location, sponsors_portal_link, "isFree", status, created_at, series_id, edition_year`;
 
-/** Parse a date filter param; an unparseable date fails the request as the SQL cast did. */
-function parseDateParam(value: string): Date {
+/** Parse a date filter param to "YYYY-MM-DD"; an unparseable date fails the request. */
+function parseDateParam(value: string): string {
   const date = toDate(value);
   if (!date) throw new Error(`invalid input syntax for type date: "${value}"`);
-  return date;
+  return formatDate(date);
 }
 
+// Sponsor columns use sponsor_* aliases: the lake (DataFusion) rejects an
+// alias that repeats a column name used in ORDER BY (e.g. created_at).
 type SubscriberSponsorRow = {
-  id: string;
+  sponsor_key: string;
   event_id: number;
-  name: string;
+  sponsor_name: string;
   logo_url: string;
   raw_tier: string;
   canonical_tier: string;
-  website_url: string;
-  changed: boolean;
-  created_at: string;
-  updated_at: string;
+  sponsor_website_url: string;
+  sponsor_changed: boolean;
+  sponsor_created_at: string;
+  sponsor_updated_at: string;
   event_name: string;
   event_description: string | null;
   start_date: string;
@@ -95,7 +86,7 @@ export function parseEventsQuery(searchParams: URLSearchParams): EventsQuery {
   return {
     page,
     limit,
-    // Postgres rounded fractional LIMIT/OFFSET values; Prisma needs integers.
+    // LIMIT/OFFSET need integers
     take: Math.round(limit),
     skip: Math.round(offset),
     tier: searchParams.get("tier")?.trim() || null,
@@ -112,7 +103,7 @@ export function parseEventsQuery(searchParams: URLSearchParams): EventsQuery {
     endDate: searchParams.get("endDate")?.trim() || null,
     includePast: searchParams.get("includePast") === "true",
     requestedEventIds,
-    // Only whole ids in Int range can match a row (Prisma rejects anything else)
+    // Only whole ids in Int range can match a row
     matchableEventIds: requestedEventIds.filter((n) => Number.isInteger(n) && n <= 2147483647),
   };
 }
@@ -158,77 +149,77 @@ export async function resolveEventsCaller(): Promise<EventsCaller> {
 // ============================================================
 
 export async function getSubscriberEvents(q: EventsQuery, userId: string | number) {
-  const filters: Prisma.Sql[] = [
-    Prisma.sql`e.id IN (SELECT ue.event_id FROM "public"."user_events" ue WHERE ue.user_id = ${String(userId)})`,
+  const filters: Sql[] = [
+    sql`e.id IN (SELECT ue.event_id FROM user_events ue WHERE ue.user_id = ${userIdValue(userId)})`,
   ];
 
   if (q.requestedEventIds.length) {
-    filters.push(
-      q.matchableEventIds.length ? Prisma.sql`e.id IN (${Prisma.join(q.matchableEventIds)})` : Prisma.sql`FALSE`,
-    );
+    filters.push(q.matchableEventIds.length ? sql`e.id IN (${q.matchableEventIds})` : sql`FALSE`);
   }
 
   if (!q.includePast && !q.status) {
-    filters.push(Prisma.sql`e.status IN ('Active', 'Upcoming')`);
+    filters.push(sql`e.status IN ('Active', 'Upcoming')`);
   }
 
   if (q.tier) {
-    filters.push(Prisma.sql`(
+    filters.push(sql`(
       LOWER(COALESCE(t.tier_name, s.tier)) LIKE LOWER(${`%${q.tier}%`})
       OR s.id IS NULL
     )`);
   }
 
   if (q.changed !== null) {
-    filters.push(Prisma.sql`(s.changed = ${q.changed} OR s.id IS NULL)`);
+    filters.push(sql`(s.changed = ${q.changed} OR s.id IS NULL)`);
   }
 
   if (q.status) {
-    filters.push(Prisma.sql`LOWER(e.status) = LOWER(${q.status})`);
+    filters.push(sql`LOWER(e.status) = LOWER(${q.status})`);
   }
 
   if (q.eventName) {
-    filters.push(Prisma.sql`LOWER(e.name) LIKE LOWER(${`%${q.eventName}%`})`);
+    filters.push(sql`LOWER(e.name) LIKE LOWER(${`%${q.eventName}%`})`);
   }
 
   if (q.search) {
-    filters.push(Prisma.sql`LOWER(COALESCE(s.name, '')) LIKE LOWER(${`%${q.search}%`})`);
+    filters.push(sql`LOWER(COALESCE(s.name, '')) LIKE LOWER(${`%${q.search}%`})`);
   }
 
   if (q.startDate && q.endDate) {
-    filters.push(Prisma.sql`(
-      e.start_date BETWEEN ${q.startDate}::date AND ${q.endDate}::date
-      OR e.end_date BETWEEN ${q.startDate}::date AND ${q.endDate}::date
+    const from = parseDateParam(q.startDate);
+    const to = parseDateParam(q.endDate);
+    filters.push(sql`(
+      e.start_date BETWEEN ${from} AND ${to}
+      OR e.end_date BETWEEN ${from} AND ${to}
     )`);
   }
 
-  const whereClause = Prisma.sql`WHERE ${Prisma.join(filters, " AND ")}`;
+  const whereClause = sql`WHERE ${join(filters, " AND ")}`;
 
-  const fromClause = Prisma.sql`
-    FROM "public"."events" e
-    LEFT JOIN "public"."sponsors" s ON e.id = s.event_id
-    LEFT JOIN "public"."mapping_tier_name" m ON m.found_name = s.tier
-    LEFT JOIN "public"."tiers" t ON t.id = m.tier_id
+  const fromClause = sql`
+    FROM events e
+    LEFT JOIN sponsors s ON e.id = s.event_id
+    LEFT JOIN mapping_tier_name m ON m.found_name = s.tier
+    LEFT JOIN tiers t ON t.id = m.tier_id
   `;
 
-  const [countRows, sponsorRows] = await Promise.all([
-    prisma.$queryRaw<{ total: bigint }[]>`
+  const [countRows, sponsors] = await Promise.all([
+    query<{ total: number }>(sql`
       SELECT COUNT(DISTINCT s.id) AS total
       ${fromClause}
       ${whereClause}
-    `,
-    prisma.$queryRaw<unknown[]>`
+    `),
+    query<SubscriberSponsorRow>(sql`
       SELECT
-        COALESCE(s.id::text, '') AS id,
+        COALESCE(CAST(s.id AS VARCHAR), '') AS sponsor_key,
         e.id AS event_id,
-        COALESCE(s.name, '') AS name,
+        COALESCE(s.name, '') AS sponsor_name,
         COALESCE(s.logo_url, '') AS logo_url,
         COALESCE(s.tier, '') AS raw_tier,
         COALESCE(t.tier_name, '') AS canonical_tier,
-        COALESCE(s.website_url, '') AS website_url,
-        COALESCE(s.changed, false) AS changed,
-        COALESCE(s.created_at::text, '') AS created_at,
-        COALESCE(s.updated_at::text, '') AS updated_at,
+        COALESCE(s.website_url, '') AS sponsor_website_url,
+        COALESCE(s.changed, false) AS sponsor_changed,
+        COALESCE(s.created_at, '') AS sponsor_created_at,
+        COALESCE(s.updated_at, '') AS sponsor_updated_at,
         e.name AS event_name,
         e.description AS event_description,
         e.start_date,
@@ -240,22 +231,21 @@ export async function getSubscriberEvents(q: EventsQuery, userId: string | numbe
       ORDER BY e.created_at DESC, e.id DESC, s.id DESC
       LIMIT ${q.take}
       OFFSET ${q.skip}
-    `,
+    `),
   ]);
 
   const totalSponsors = Number(countRows[0]?.total || 0);
-  const sponsors = serialize<SubscriberSponsorRow[]>(sponsorRows);
 
   const responseData = sponsors.map((sponsor) => ({
-    id: sponsor.id,
+    id: String(sponsor.sponsor_key),
     user_id: userId,
-    name: sponsor.name,
+    name: sponsor.sponsor_name,
     tier: sponsor.canonical_tier || sponsor.raw_tier,
     logo_url: sponsor.logo_url,
-    website_url: sponsor.website_url,
-    changed: sponsor.changed,
-    created_at: sponsor.created_at,
-    updated_at: sponsor.updated_at,
+    website_url: sponsor.sponsor_website_url,
+    changed: sponsor.sponsor_changed,
+    created_at: sponsor.sponsor_created_at,
+    updated_at: sponsor.sponsor_updated_at,
     event: {
       id: sponsor.event_id,
       name: sponsor.event_name,
@@ -289,44 +279,61 @@ export async function getAdminEvents(
   userId: string | number | null,
   effectiveRole: EventsRole,
 ) {
-  const conditions: Prisma.eventsWhereInput[] = [];
+  const conditions: Sql[] = [];
 
   if (q.requestedEventIds.length) {
-    conditions.push({ id: { in: q.matchableEventIds } });
+    conditions.push(q.matchableEventIds.length ? sql`id IN (${q.matchableEventIds})` : sql`FALSE`);
   }
 
   if (q.search) {
-    conditions.push({
-      OR: [
-        { name: { contains: q.search, mode: "insensitive" } },
-        { location: { contains: q.search, mode: "insensitive" } },
-      ],
-    });
+    conditions.push(
+      sql`(${containsIgnoreCase(sql`name`, q.search)} OR ${containsIgnoreCase(sql`location`, q.search)})`,
+    );
   }
 
   if (q.status) {
-    conditions.push({ status: q.status });
+    conditions.push(sql`status = ${q.status}`);
   } else if (!q.includePast) {
-    conditions.push({ status: { in: ["Active", "Upcoming"] } });
+    conditions.push(sql`status IN ('Active', 'Upcoming')`);
   }
 
   if (q.startDate && q.endDate) {
-    const range = { gte: parseDateParam(q.startDate), lte: parseDateParam(q.endDate) };
-    conditions.push({ OR: [{ start_date: range }, { end_date: range }] });
+    const from = parseDateParam(q.startDate);
+    const to = parseDateParam(q.endDate);
+    conditions.push(sql`(
+      (start_date >= ${from} AND start_date <= ${to})
+      OR (end_date >= ${from} AND end_date <= ${to})
+    )`);
   }
 
-  const where: Prisma.eventsWhereInput = { AND: conditions };
+  const where = conditions.length ? sql`WHERE ${join(conditions, " AND ")}` : sql``;
 
-  const [events, total] = await Promise.all([
-    prisma.events.findMany({
-      where,
-      select: eventSelect,
-      orderBy: [{ created_at: "desc" }, { id: "desc" }], // latest entry first
-      skip: q.skip,
-      take: q.take,
-    }),
-    prisma.events.count({ where }),
+  type EventRow = {
+    id: number;
+    name: string;
+    description: string | null;
+    start_date: string;
+    end_date: string;
+    location: string | null;
+    sponsors_portal_link: string | null;
+    isFree: boolean | null;
+    status: string;
+    created_at: string;
+    series_id: number | null;
+    edition_year: number | null;
+  };
+
+  const [events, countRows] = await Promise.all([
+    query<EventRow>(sql`
+      SELECT ${EVENT_COLUMNS}
+      FROM events
+      ${where}
+      ORDER BY created_at DESC, id DESC
+      LIMIT ${q.take} OFFSET ${q.skip}
+    `), // latest entry first
+    query<{ total: number }>(sql`SELECT COUNT(*) AS total FROM events ${where}`),
   ]);
+  const total = Number(countRows[0]?.total ?? 0);
 
   const pagination = {
     page: q.page,
@@ -342,34 +349,45 @@ export async function getAdminEvents(
 
   const eventIds = events.map((e) => e.id);
 
-  const [userEvents, sponsors] = await Promise.all([
-    prisma.user_events.findMany({
-      where: { event_id: { in: eventIds } },
-      select: { event_id: true, user_id: true, subscribed_at: true },
-    }),
-    prisma.sponsors.findMany({
-      where: { event_id: { in: eventIds } },
-      select: {
-        id: true,
-        event_id: true,
-        name: true,
-        logo_url: true,
-        tier: true,
-        website_url: true,
-        changed: true,
-        created_at: true,
-        updated_at: true,
-      },
-    }),
+  type SponsorRow = {
+    id: number;
+    event_id: number;
+    name: string;
+    logo_url: string | null;
+    tier: string | null;
+    website_url: string | null;
+    changed: boolean;
+    created_at: string;
+    updated_at: string;
+  };
+
+  const seriesIds = [
+    ...new Set(events.map((e) => e.series_id).filter((id): id is number => id != null).map(Number)),
+  ];
+
+  const [userEvents, sponsors, seriesRows] = await Promise.all([
+    query<{ event_id: number; user_id: string | number | null; subscribed_at: string }>(sql`
+      SELECT event_id, user_id, subscribed_at FROM user_events WHERE event_id IN (${eventIds})
+    `),
+    query<SponsorRow>(sql`
+      SELECT id, event_id, name, logo_url, tier, website_url, changed, created_at, updated_at
+      FROM sponsors
+      WHERE event_id IN (${eventIds})
+    `),
+    // Series name for the edition link on the Events page
+    seriesIds.length
+      ? query<{ id: number; name: string }>(sql`SELECT id, name FROM event_series WHERE id IN (${seriesIds})`)
+      : Promise.resolve([] as { id: number; name: string }[]),
   ]);
+  const seriesById = new Map(seriesRows.map((s) => [Number(s.id), { id: Number(s.id), name: s.name }]));
 
   // One subscription per event (the last row wins, as before)
-  const userEventsMap = new Map<number, { user_id: string; subscribed_at: Date }>();
+  const userEventsMap = new Map<number, { user_id: string | number | null; subscribed_at: string }>();
   for (const row of userEvents) {
     userEventsMap.set(row.event_id, { user_id: row.user_id, subscribed_at: row.subscribed_at });
   }
 
-  const sponsorsMap = new Map<number, Omit<(typeof sponsors)[number], "event_id">[]>();
+  const sponsorsMap = new Map<number, Omit<SponsorRow, "event_id">[]>();
   for (const { event_id, ...sponsor } of sponsors) {
     const list = sponsorsMap.get(event_id);
     if (list) list.push(sponsor);
@@ -383,10 +401,11 @@ export async function getAdminEvents(
       user_id: userEvent?.user_id,
       subscribed_at: userEvent?.subscribed_at,
       sponsors: sponsorsMap.get(event.id) || [],
+      series: event.series_id != null ? (seriesById.get(Number(event.series_id)) ?? null) : null,
     };
   });
 
-  return { data: serialize(paginatedEvents), pagination, meta };
+  return { data: paginatedEvents, pagination, meta };
 }
 
 /** Error response body used by the events GET APIs (same shape as before). */

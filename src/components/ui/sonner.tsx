@@ -8,7 +8,15 @@ const Toaster = ({ ...props }: ToasterProps) => {
   return (
     <Sonner
       theme="light"
+      // Toasts show as a list, each fully visible, instead of stacking on
+      // top of each other (e.g. "Event created" stays readable while
+      // "Scraping sponsors…" is shown). Sonner puts the newest toast nearest
+      // the screen edge, so here a new toast appears at the top and the
+      // earlier ones move down.
       position="top-right"
+      expand
+      visibleToasts={5}
+      gap={10}
       className="toaster group"
       toastOptions={{
         classNames: {

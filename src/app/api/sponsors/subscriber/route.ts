@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma, Prisma, serialize } from "@/lib/prisma";
+import { Sql, join, query, sql, userIdValue } from "@/lib/kdlDb";
 import { getCachedKamanUser, getToken } from "@/lib/auth";
 
 // Case-insensitive substring match on the sponsor's display name. The term
 // keeps LIKE semantics (% and _ act as wildcards), as before.
 const sponsorNameLike = (term: string) =>
-  Prisma.sql`LOWER(COALESCE(s.mapped_sponsor_name, s.name)) LIKE LOWER(${`%${term}%`})`;
+  sql`LOWER(COALESCE(s.mapped_sponsor_name, s.name)) LIKE LOWER(${`%${term}%`})`;
 
 /**
  * GET /api/sponsors/subscriber: the logged-in subscriber's sponsors (sponsors
@@ -52,15 +52,19 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Only subscribers can access this API" }, { status: 403 });
     }
 
-    const filters: Prisma.Sql[] = [Prisma.sql`ue.user_id = ${String(userId)}`];
+    if (!(limit >= 0) || !(offset >= 0)) {
+      return NextResponse.json({ error: "Invalid page or limit" }, { status: 400 });
+    }
+
+    const filters: Sql[] = [sql`ue.user_id = ${userIdValue(userId)}`];
     if (sponsorNames.length > 0) {
-      filters.push(Prisma.sql`(${Prisma.join(sponsorNames.map(sponsorNameLike), " OR ")})`);
+      filters.push(sql`(${join(sponsorNames.map(sponsorNameLike), " OR ")})`);
     }
     if (searchTerm) {
       filters.push(sponsorNameLike(searchTerm));
     }
 
-    const rows = await prisma.$queryRaw<Record<string, unknown>[]>`
+    const rows = await query(sql`
       SELECT
         s.id,
         s.event_id,
@@ -82,23 +86,23 @@ export async function GET(request: NextRequest) {
         ue.user_id,
         ue.subscribed_at,
         COUNT(*) OVER() AS total_count
-      FROM "public"."sponsors" s
-      LEFT JOIN "public"."sponsor_profile" sp ON sp.sponsor_id = s.id
-      LEFT JOIN "public"."mapping_tier_name" tm ON LOWER(s.tier) = LOWER(tm.found_name)
-      LEFT JOIN "public"."tiers" t ON tm.tier_id = t.id
-      INNER JOIN "public"."events" e ON s.event_id = e.id
-      INNER JOIN "public"."user_events" ue ON ue.event_id = e.id
-      WHERE ${Prisma.join(filters, " AND ")}
+      FROM sponsors s
+      LEFT JOIN sponsor_profile sp ON sp.sponsor_id = s.id
+      LEFT JOIN mapping_tier_name tm ON LOWER(s.tier) = LOWER(tm.found_name)
+      LEFT JOIN tiers t ON tm.tier_id = t.id
+      INNER JOIN events e ON s.event_id = e.id
+      INNER JOIN user_events ue ON ue.event_id = e.id
+      WHERE ${join(filters, " AND ")}
       ORDER BY s.id ASC
-      LIMIT ${limit}
-      OFFSET ${offset}
-    `;
+      LIMIT ${Math.round(limit)}
+      OFFSET ${Math.round(offset)}
+    `);
 
     const total = rows.length > 0 ? Number(rows[0].total_count || 0) : 0;
     const sponsors = rows.map(({ total_count, ...rest }) => rest);
 
     return NextResponse.json({
-      sponsors: serialize(sponsors),
+      sponsors,
       filters: {
         sponsors: sponsorNames,
       },

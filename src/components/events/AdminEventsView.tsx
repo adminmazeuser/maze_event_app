@@ -40,7 +40,9 @@ import {
   Loader2,
   DollarSign,
   Gift,
+  TrendingUp,
 } from "lucide-react";
+import Link from "next/link";
 import { toast } from "sonner";
 import { cn, fetchWithAuth } from "@/lib/utils";
 import { EventPagination } from "./EventPagination";
@@ -67,7 +69,10 @@ interface AdminEvent {
   createdAt?: string;
   isFree?: boolean;
   sponsors?: Array<{ id: number | string }>;
+  series_id?: number | null;
+  series?: { id: number; name: string } | null;
 }
+
 
 interface AdminSponsor {
   id: number;
@@ -601,6 +606,18 @@ export function AdminEventsView() {
                       {/* Name */}
                       <TableCell className="font-semibold text-foreground">
                         {evt.name}
+                        {evt.series && (
+                          <Link
+                            href={`/dashboard/trends/${evt.series.id}`}
+                            className="mt-0.5 flex w-fit items-center gap-1 text-xs font-normal text-muted-foreground hover:text-foreground hover:underline"
+                            title="Open sponsor trends for this series"
+                          >
+                            <TrendingUp className="h-3 w-3" aria-hidden />
+                            {evt.series.name}
+                            {/* Edition year = start date's year */}
+                            {getEventField(evt, "startDate") ? ` · ${getEventField(evt, "startDate").slice(0, 4)}` : ""}
+                          </Link>
+                        )}
                       </TableCell>
 
                       {/* Dates */}

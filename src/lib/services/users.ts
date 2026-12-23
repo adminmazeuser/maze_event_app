@@ -107,7 +107,7 @@ export async function fetchUsers(
 ): Promise<Subscriber[]> {
   try {
     const response = await axios.get(
-      "https://app32.kaman.ai/api/auth/auth/users",
+      "https://app.camaan.ai/api/auth/auth/users",
       {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -190,7 +190,7 @@ export async function fetchUsers(
 export async function searchUsers(token: string, query: string): Promise<Subscriber[]> {
   try {
     const response = await axios.get(
-      "https://app32.kaman.ai/api/auth/auth/users",
+      "https://app.camaan.ai/api/auth/auth/users",
       {
         params: {
           search: query,

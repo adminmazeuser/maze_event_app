@@ -64,7 +64,7 @@ export function authCookieOptions(refreshToken?: string | null) {
 
 function kamanBaseUrl(): string {
   const raw = process.env.KAMAN_API_URL;
-  return (raw && /^https?:\/\//i.test(raw) ? raw : 'https://app32.kaman.ai').replace(/\/$/, '');
+  return (raw && /^https?:\/\//i.test(raw) ? raw : 'https://app.camaan.ai').replace(/\/$/, '');
 }
 
 // Parallel requests that hit an expired token at the same moment share one

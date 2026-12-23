@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  prisma,
-  Prisma,
-  equalsIgnoreCase,
-  isUniqueViolation,
-  nextId,
-  serialize,
+  Sql,
+  deleteRows,
+  formatDate,
+  insertManyWithNextIds,
+  join,
+  containsIgnoreCase,
+  query,
+  sql,
   toDate,
-} from "@/lib/prisma";
+  userIdValue,
+} from "@/lib/kdlDb";
 import { getToken } from "@/lib/auth";
 import { decodeJWT } from "@/util";
 
@@ -36,7 +39,7 @@ export async function POST(request: NextRequest) {
     if (!user?.id) {
       return NextResponse.json({ error: "User ID not found" }, { status: 400 });
     }
-    const userId = String(user.id);
+    const userId = userIdValue(user.id);
 
     const body = await request.json();
 
@@ -69,13 +72,13 @@ export async function POST(request: NextRequest) {
     // requested events this user is already subscribed to.
     const [validEvents, existingSubscriptions] = await Promise.all([
       addIntIds.length > 0
-        ? prisma.events.findMany({ where: { id: { in: addIntIds } }, select: { id: true } })
+        ? query<{ id: number }>(sql`SELECT id FROM events WHERE id IN (${addIntIds})`)
         : Promise.resolve([] as { id: number }[]),
       lookupIntIds.length > 0
-        ? prisma.user_events.findMany({
-            where: { user_id: userId, event_id: { in: lookupIntIds } },
-            select: { event_id: true },
-          })
+        ? query<{ event_id: number }>(sql`
+            SELECT event_id FROM user_events
+            WHERE user_id = ${userId} AND event_id IN (${lookupIntIds})
+          `)
         : Promise.resolve([] as { event_id: number }[]),
     ]);
     const validEventIds = new Set(validEvents.map((r) => String(r.id)));
@@ -112,37 +115,25 @@ export async function POST(request: NextRequest) {
       removed.push(eventId);
     }
 
-    // Apply both changes atomically; retry if another request took the ids.
+    // Adds first, then removes (an event both added and removed ends up removed)
     const subscribedAt = new Date();
     let subscribed: { id: number; event_id: string }[] = [];
-    for (let attempt = 1; ; attempt++) {
-      try {
-        subscribed = await prisma.$transaction(async (tx) => {
-          const added: { id: number; event_id: string }[] = [];
-          if (toAdd.length > 0) {
-            const firstId = await nextId(tx.user_events);
-            added.push(...toAdd.map((event_id, i) => ({ id: firstId + i, event_id })));
-            await tx.user_events.createMany({
-              data: added.map(({ id, event_id }) => ({
-                id,
-                user_id: userId,
-                event_id: Number(event_id),
-                subscribed_at: subscribedAt,
-              })),
-            });
-          }
-          if (removed.length > 0) {
-            await tx.user_events.deleteMany({
-              where: { user_id: userId, event_id: { in: removed.map(Number) } },
-            });
-          }
-          return added;
-        });
-        break;
-      } catch (error) {
-        if (attempt < 5 && isUniqueViolation(error)) continue;
-        throw error;
-      }
+    if (toAdd.length > 0) {
+      const firstId = await insertManyWithNextIds(
+        "user_events",
+        toAdd.map((event_id) => ({
+          user_id: userId,
+          event_id: Number(event_id),
+          subscribed_at: subscribedAt,
+        })),
+      );
+      subscribed = toAdd.map((event_id, i) => ({ id: firstId + i, event_id }));
+    }
+    if (removed.length > 0) {
+      await deleteRows(
+        "user_events",
+        sql`user_id = ${userId} AND event_id IN (${removed.map(Number)})`,
+      );
     }
 
     return NextResponse.json(
@@ -169,28 +160,28 @@ export async function POST(request: NextRequest) {
 }
 
 /**
- * API date filter → Date for a DATE column (time of day dropped, as Postgres
- * did when casting the string). An unparseable value fails the request, as
- * the old SQL did.
+ * API date filter → "YYYY-MM-DD" (time of day dropped). An unparseable value
+ * fails the request, as the old SQL did.
  */
-function dateParam(value: string): Date {
+function dateParam(value: string): string {
   const date = toDate(value);
   if (!date) throw new Error(`invalid input syntax for type date: "${value}"`);
-  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  return formatDate(date);
 }
 
-const eventSelect = {
-  id: true,
-  name: true,
-  description: true,
-  start_date: true,
-  end_date: true,
-  location: true,
-  sponsors_portal_link: true,
-  isFree: true,
-  status: true,
-  created_at: true,
-} as const;
+
+type EventRow = {
+  id: number;
+  name: string;
+  description: string | null;
+  start_date: string;
+  end_date: string;
+  location: string | null;
+  sponsors_portal_link: string | null;
+  isFree: boolean | null;
+  status: string;
+  created_at: string;
+};
 
 export async function GET(request: NextRequest) {
   try {
@@ -219,55 +210,57 @@ export async function GET(request: NextRequest) {
     /**
      * FILTERS
      */
-    const filters: Prisma.eventsWhereInput[] = [];
+    const filters: Sql[] = [];
 
     if (searchQuery) {
-      filters.push({
-        OR: [
-          { location: { contains: searchQuery, mode: "insensitive" } },
-          { name: { contains: searchQuery, mode: "insensitive" } },
-        ],
-      });
+      filters.push(
+        sql`(${containsIgnoreCase(sql`location`, searchQuery)} OR ${containsIgnoreCase(sql`name`, searchQuery)})`,
+      );
     }
 
     if (status) {
-      filters.push({ status: equalsIgnoreCase(status) });
+      filters.push(sql`LOWER(status) = LOWER(${status})`);
     }
 
     // Events starting or ending between the two dates
     if (startDate && endDate) {
-      const range = { gte: dateParam(startDate), lte: dateParam(endDate) };
-      filters.push({ OR: [{ start_date: range }, { end_date: range }] });
+      const from = dateParam(startDate);
+      const to = dateParam(endDate);
+      filters.push(sql`(
+        (start_date >= ${from} AND start_date <= ${to})
+        OR (end_date >= ${from} AND end_date <= ${to})
+      )`);
     } else if (startDate) {
-      filters.push({ start_date: { gte: dateParam(startDate) } });
+      filters.push(sql`start_date >= ${dateParam(startDate)}`);
     } else if (endDate) {
-      filters.push({ end_date: { lte: dateParam(endDate) } });
+      filters.push(sql`end_date <= ${dateParam(endDate)}`);
     }
 
-    // The old SQL failed on these; Prisma would treat a negative take as "from the end".
     if (!(limit >= 0)) throw new Error("LIMIT must not be negative");
     if (!(offset >= 0)) throw new Error("OFFSET must not be negative");
 
-    const where: Prisma.eventsWhereInput = filters.length > 0 ? { AND: filters } : {};
+    const where = filters.length > 0 ? sql`WHERE ${join(filters, " AND ")}` : sql``;
 
-    const [events, total] = await Promise.all([
-      prisma.events.findMany({
-        where,
-        select: eventSelect,
-        orderBy: [{ created_at: "desc" }, { id: "desc" }], // latest entry first
-        skip: offset,
-        take: limit,
-      }),
-      prisma.events.count({ where }),
+    const [events, countRows] = await Promise.all([
+      query<EventRow>(sql`
+        SELECT id, name, description, start_date, end_date, location,
+               sponsors_portal_link, "isFree", status, created_at
+        FROM events
+        ${where}
+        ORDER BY created_at DESC, id DESC
+        LIMIT ${Math.round(limit)} OFFSET ${Math.round(offset)}
+      `), // latest entry first
+      query<{ total: number }>(sql`SELECT COUNT(*) AS total FROM events ${where}`),
     ]);
+    const total = Number(countRows[0]?.total ?? 0);
 
     // This user's subscriptions to the events on this page
     const subscriptions =
       events.length > 0
-        ? await prisma.user_events.findMany({
-            where: { user_id: String(userId), event_id: { in: events.map((e) => e.id) } },
-            select: { event_id: true, user_id: true, subscribed_at: true },
-          })
+        ? await query<{ event_id: number; user_id: string | number | null; subscribed_at: string }>(sql`
+            SELECT event_id, user_id, subscribed_at FROM user_events
+            WHERE user_id = ${userIdValue(userId)} AND event_id IN (${events.map((e) => e.id)})
+          `)
         : [];
 
     const subscriptionsByEvent = new Map<number, typeof subscriptions>();
@@ -281,14 +274,14 @@ export async function GET(request: NextRequest) {
     // null user_id / subscribed_at when the user isn't subscribed.
     const data = events.flatMap((event) => {
       const subs = subscriptionsByEvent.get(event.id);
-      const joined: { user_id: string | null; subscribed_at: Date | null }[] = subs ?? [
+      const joined: { user_id: string | number | null; subscribed_at: string | null }[] = subs ?? [
         { user_id: null, subscribed_at: null },
       ];
       return joined.map(({ user_id, subscribed_at }) => ({ ...event, user_id, subscribed_at }));
     });
 
     return NextResponse.json({
-      data: serialize(data),
+      data,
       pagination: {
         page,
         limit,

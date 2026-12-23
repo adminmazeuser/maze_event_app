@@ -41,7 +41,11 @@ interface SponsorTier {
   id: number;
   tier_name: string;
   monetary_value: number;
+  rank: number | null;
 }
+
+// Tier rank options: higher = bigger sponsorship (used for upgrade/downgrade trends)
+const RANK_OPTIONS = Array.from({ length: 10 }, (_, i) => 10 - i);
 
 interface MappingRow {
   foundName: string;
@@ -70,7 +74,11 @@ export default function SettingsPage() {
   const [loading, setLoading] = useState(true);
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [formData, setFormData] = useState({ name: "", monetaryValue: 0 });
+  const [formData, setFormData] = useState<{ name: string; monetaryValue: number; rank: number | null }>({
+    name: "",
+    monetaryValue: 0,
+    rank: null,
+  });
   const [formError, setFormError] = useState<string | null>(null);
   const [formSaving, setFormSaving] = useState(false);
 
@@ -159,7 +167,7 @@ console.log("sponsorTiersRes==============>",sponsorTiersRes)
   // ── Tier CRUD ──────────────────────────────────────────────────────────────
 
   const handleOpenDialog = () => {
-    setFormData({ name: "", monetaryValue: 0 });
+    setFormData({ name: "", monetaryValue: 0, rank: null });
     setFormError(null);
     setIsDialogOpen(true);
   };
@@ -185,6 +193,7 @@ console.log("sponsorTiersRes==============>",sponsorTiersRes)
         body: JSON.stringify({
           tier_name: formData.name.trim(),
           monetary_value: formData.monetaryValue,
+          rank: formData.rank,
         }),
       });
       handleCloseDialog();
@@ -193,6 +202,26 @@ console.log("sponsorTiersRes==============>",sponsorTiersRes)
       setFormError(err instanceof Error ? err.message : "Failed to add tier");
     } finally {
       setFormSaving(false);
+    }
+  };
+
+  const handleRankChange = async (tier: SponsorTier, value: string) => {
+    const rank = value === "none" ? null : Number(value);
+    setTiers((prev) => prev.map((t) => (t.id === tier.id ? { ...t, rank } : t)));
+    try {
+      await apiFetch(`/api/tiers/${tier.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rank }),
+      });
+      globalToast({ title: "Rank saved", description: `${tier.tier_name}: ${rank ?? "no rank"}` });
+    } catch (err: unknown) {
+      setTiers((prev) => prev.map((t) => (t.id === tier.id ? { ...t, rank: tier.rank } : t)));
+      globalToast({
+        title: "Save failed",
+        description: err instanceof Error ? err.message : "Could not save the rank",
+        variant: "destructive",
+      });
     }
   };
 
@@ -322,7 +351,8 @@ console.log("sponsorTiersRes==============>",sponsorTiersRes)
               </h2>
               <p className="mt-0.5 text-xs text-muted-foreground">
                 Define the canonical tier names and their monetary value (USD)
-                shown to subscribers.
+                shown to subscribers. Rank orders the tiers (higher = bigger
+                sponsorship) for upgrade/downgrade trends.
               </p>
             </div>
             <Button
@@ -346,6 +376,9 @@ console.log("sponsorTiersRes==============>",sponsorTiersRes)
                 <TableHead className="text-xs font-semibold uppercase tracking-wider text-muted-foreground h-10">
                   Monetary Value (USD)
                 </TableHead>
+                <TableHead className="text-xs font-semibold uppercase tracking-wider text-muted-foreground h-10">
+                  Rank
+                </TableHead>
                 <TableHead className="w-24 text-xs font-semibold uppercase tracking-wider text-muted-foreground h-10">
                   Actions
                 </TableHead>
@@ -355,7 +388,7 @@ console.log("sponsorTiersRes==============>",sponsorTiersRes)
               {tiers.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={3}
+                    colSpan={4}
                     className="text-center text-muted-foreground py-10 text-sm"
                   >
                     No tiers yet. Click &quot;Add Tier&quot; to create one.
@@ -384,6 +417,26 @@ console.log("sponsorTiersRes==============>",sponsorTiersRes)
                           {Number(tier.monetary_value).toLocaleString()}
                         </span>
                       </div>
+                    </TableCell>
+
+                    {/* Rank */}
+                    <TableCell className="py-3">
+                      <Select
+                        value={tier.rank != null ? String(tier.rank) : "none"}
+                        onValueChange={(v) => handleRankChange(tier, v)}
+                      >
+                        <SelectTrigger className="h-8 w-[96px] text-sm" aria-label={`Rank of ${tier.tier_name}`}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">—</SelectItem>
+                          {RANK_OPTIONS.map((r) => (
+                            <SelectItem key={r} value={String(r)}>
+                              {r}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </TableCell>
 
                     {/* Delete */}
@@ -569,6 +622,27 @@ console.log("sponsorTiersRes==============>",sponsorTiersRes)
                   className="border-0 shadow-none h-9 text-sm focus-visible:ring-0 rounded-none"
                 />
               </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-sm font-medium">Rank (optional)</Label>
+              <Select
+                value={formData.rank != null ? String(formData.rank) : "none"}
+                onValueChange={(v) => setFormData({ ...formData, rank: v === "none" ? null : Number(v) })}
+              >
+                <SelectTrigger className="h-9 text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">No rank</SelectItem>
+                  {RANK_OPTIONS.map((r) => (
+                    <SelectItem key={r} value={String(r)}>
+                      {r}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">Higher = bigger sponsorship. Diamond is 5, Bronze is 1.</p>
             </div>
 
             {formError && (

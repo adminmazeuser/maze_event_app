@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { DatePicker } from "@/components/ui/date-picker";
 import {
   Dialog,
   DialogContent,
@@ -167,12 +168,12 @@ export function EventFormDialog({
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label className="font-semibold text-foreground">Start Date</Label>
-                <Input
-                  type="date"
+                <Label htmlFor="event-start-date" className="font-semibold text-foreground">Start Date</Label>
+                <DatePicker
+                  id="event-start-date"
+                  placeholder="Select start date"
                   value={form.startDate}
-                  onChange={(e) => {
-                    const startDate = e.target.value;
+                  onChange={(startDate) => {
                     setForm((prev) => {
                       // Clear End Date if it now falls before the new Start Date
                       const endDate =
@@ -191,13 +192,14 @@ export function EventFormDialog({
                 />
               </div>
               <div className="space-y-2">
-                <Label className="font-semibold text-foreground">End Date</Label>
-                <Input
-                  type="date"
+                <Label htmlFor="event-end-date" className="font-semibold text-foreground">End Date</Label>
+                <DatePicker
+                  id="event-end-date"
+                  placeholder="Select end date"
                   value={form.endDate}
-                  min={form.startDate || undefined}
-                  onChange={(e) => {
-                    const endDate = e.target.value;
+                  minDate={form.startDate || undefined}
+                  defaultMonth={form.startDate || undefined}
+                  onChange={(endDate) => {
                     // Reject any value earlier than the Start Date
                     if (endDate && form.startDate && endDate < form.startDate) {
                       return;

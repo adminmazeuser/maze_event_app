@@ -10,7 +10,7 @@
  * making hundreds of calls that cannot succeed.
  */
 
-import { prisma } from "./prisma";
+import { query, sql } from "./kdlDb";
 import { internalBaseUrl } from "./scrapeAll";
 
 /** Agent failures that will not go away for the next sponsor in this run. */
@@ -45,10 +45,9 @@ export async function scrapeAllSponsorProfiles(
   console.log(`${logTag} === START ===`);
 
   // Read the list after the event scrape, so newly found sponsors are included
-  const sponsors = await prisma.sponsors.findMany({
-    select: { id: true, name: true },
-    orderBy: { id: "asc" },
-  });
+  const sponsors = await query<{ id: number; name: string }>(
+    sql`SELECT id, name FROM sponsors ORDER BY id ASC`,
+  );
   console.log(`${logTag} Found ${sponsors.length} sponsors`);
 
   const stats: ScrapeAllProfilesStats = {

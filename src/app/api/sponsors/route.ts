@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma, createWithNextId } from "@/lib/prisma";
+import { deleteRows, insertWithNextId, queryOne, sql, updateRows } from "@/lib/kdlDb";
 import { getToken } from "@/lib/auth";
 
 
@@ -37,18 +37,12 @@ export async function POST(request: NextRequest) {
       changed: body.changed ?? false,
     };
 
-    const { id } = await createWithNextId(prisma.sponsors, (nextId) =>
-      prisma.sponsors.create({
-        data: {
-          ...fields,
-          id: nextId,
-          event_id: Number(fields.event_id),
-          created_at: now,
-          updated_at: now,
-        },
-        select: { id: true },
-      }),
-    );
+    const id = await insertWithNextId("sponsors", {
+      ...fields,
+      event_id: Number(fields.event_id),
+      created_at: now,
+      updated_at: now,
+    });
 
     // Same response shape as before: the submitted fields + id + ISO timestamps
     return NextResponse.json(
@@ -89,16 +83,13 @@ export async function PUT(request: NextRequest) {
     }
 
     const sponsorId = Number(body.id);
+    if (!Number.isFinite(sponsorId)) {
+      return NextResponse.json({ error: "Sponsor not found" }, { status: 404 });
+    }
 
     const [sponsor, existingProfile] = await Promise.all([
-      prisma.sponsors.findUnique({
-        where: { id: sponsorId },
-        select: { name: true },
-      }),
-      prisma.sponsor_profile.findFirst({
-        where: { sponsor_id: sponsorId },
-        select: { id: true },
-      }),
+      queryOne<{ name: string | null }>(sql`SELECT name FROM sponsors WHERE id = ${sponsorId}`),
+      queryOne<{ id: number }>(sql`SELECT id FROM sponsor_profile WHERE sponsor_id = ${sponsorId} LIMIT 1`),
     ]);
 
     if (!sponsor) {
@@ -117,10 +108,11 @@ export async function PUT(request: NextRequest) {
     // Profile exists → update
     if (existingProfile) {
       try {
-        await prisma.sponsor_profile.updateMany({
-          where: { sponsor_id: sponsorId },
-          data: { ...profile, updated_at: now },
-        });
+        await updateRows(
+          "sponsor_profile",
+          { ...profile, updated_at: now },
+          sql`sponsor_id = ${sponsorId}`,
+        );
       } catch (error) {
         console.error("Error updating sponsor profile:", error);
         return NextResponse.json(
@@ -137,19 +129,13 @@ export async function PUT(request: NextRequest) {
 
     // No profile yet → insert
     try {
-      await createWithNextId(prisma.sponsor_profile, (id) =>
-        prisma.sponsor_profile.create({
-          data: {
-            ...profile,
-            id,
-            sponsor_id: sponsorId,
-            sponsor_name: sponsor.name ?? "Unknown Sponsor",
-            created_at: now,
-            updated_at: now,
-          },
-          select: { id: true },
-        }),
-      );
+      await insertWithNextId("sponsor_profile", {
+        ...profile,
+        sponsor_id: sponsorId,
+        sponsor_name: sponsor.name ?? "Unknown Sponsor",
+        created_at: now,
+        updated_at: now,
+      });
     } catch (error) {
       console.error("Error inserting sponsor profile:", error);
       return NextResponse.json(
@@ -199,13 +185,18 @@ export async function PATCH(request: NextRequest) {
       );
     }
 
-    // updateMany returns a count instead of throwing when the id is missing
+    const sponsorId = Number(id);
+    if (!Number.isFinite(sponsorId)) {
+      return NextResponse.json({ error: "Sponsor not found" }, { status: 404 });
+    }
+
     let count: number;
     try {
-      ({ count } = await prisma.sponsors.updateMany({
-        where: { id: Number(id) },
-        data: { auto_refresh, updated_at: new Date() },
-      }));
+      count = await updateRows(
+        "sponsors",
+        { auto_refresh, updated_at: new Date() },
+        sql`id = ${sponsorId}`,
+      );
     } catch (error) {
       console.error("Error updating sponsor auto_refresh:", error);
       return NextResponse.json(
@@ -252,10 +243,10 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
-    // deleteMany returns a count instead of throwing when the id is missing
-    const { count } = await prisma.sponsors.deleteMany({
-      where: { id: Number(id) },
-    });
+    const sponsorId = Number(id);
+    const count = Number.isFinite(sponsorId)
+      ? await deleteRows("sponsors", sql`id = ${sponsorId}`)
+      : 0;
 
     if (count === 0) {
       return NextResponse.json({ error: "Sponsor not found" }, { status: 404 });

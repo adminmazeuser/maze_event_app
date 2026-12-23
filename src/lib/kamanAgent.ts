@@ -40,7 +40,7 @@ export interface AgentRunResult<T> {
 function baseUrl(): string {
   const rawBaseUrl = process.env.KAMAN_API_URL;
   const url =
-    rawBaseUrl && /^https?:\/\//i.test(rawBaseUrl) ? rawBaseUrl : "https://app32.kaman.ai";
+    rawBaseUrl && /^https?:\/\//i.test(rawBaseUrl) ? rawBaseUrl : "https://app.camaan.ai";
   return `${url.replace(/\/$/, "")}/api/v1`;
 }
 

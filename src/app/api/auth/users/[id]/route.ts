@@ -17,7 +17,7 @@ export async function PATCH(
     const { id } = await params;
     const body = await request.json();
 
-    const baseUrl = process.env.KAMAN_API_URL || "https://app32.kaman.ai";
+    const baseUrl = process.env.KAMAN_API_URL || "https://app.camaan.ai";
     const url = `${baseUrl}/api/auth/auth/users/${encodeURIComponent(id)}`;
 
     const res = await fetch(url, {

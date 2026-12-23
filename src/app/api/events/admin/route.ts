@@ -15,6 +15,11 @@ import {
 export async function GET(request: NextRequest) {
   try {
     const caller = await resolveEventsCaller();
+
+    console.log("================Caller===================")
+    console.log(caller)
+    console.log("================Caller===================")
+
     if (!caller.loggedIn) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
@@ -23,6 +28,10 @@ export async function GET(request: NextRequest) {
     }
 
     const query = parseEventsQuery(new URL(request.url).searchParams);
+console.log("================query===================")
+    console.log(query)
+    console.log("================query===================")
+
     return NextResponse.json(await getAdminEvents(query, caller.userId, caller.role));
   } catch (error: any) {
     console.error("[Events Admin GET] error:", error);

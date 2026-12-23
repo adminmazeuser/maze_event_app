@@ -2,18 +2,16 @@ FROM node:20-alpine AS base
 
 # Install dependencies only when needed
 FROM base AS deps
-# openssl: Prisma's query engine; python3/make/g++: native modules (bcrypt)
-RUN apk add --no-cache libc6-compat openssl python3 make g++
+# python3/make/g++: native modules (bcrypt)
+RUN apk add --no-cache libc6-compat python3 make g++
 WORKDIR /app
 
 # Yarn 4 (version from package.json "packageManager", via corepack)
 RUN corepack enable
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 
-# Copy yarn files (NOT package-lock.json) and the Prisma schema
-# (postinstall runs `prisma generate`)
+# Copy yarn files (NOT package-lock.json)
 COPY package.json yarn.lock .yarnrc.yml ./
-COPY prisma ./prisma
 
 # Install dependencies (strict mode: fail if yarn.lock is out of date)
 RUN yarn install --immutable
@@ -37,9 +35,6 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
-
-# Prisma's query engine needs OpenSSL at runtime
-RUN apk add --no-cache openssl
 
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs

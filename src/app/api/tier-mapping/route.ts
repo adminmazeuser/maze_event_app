@@ -1,19 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma, createWithNextId, equalsIgnoreCase, serialize } from "@/lib/prisma";
+import { deleteRows, equalsIgnoreCase, insertWithNextId, query, queryOne, sql } from "@/lib/kdlDb";
 import { getToken } from "@/lib/auth";
 
-type Mapping = { id: number; found_name: string; tier_id: number; created_at: Date };
-
-const mappingSelect = { id: true, found_name: true, tier_id: true, created_at: true } as const;
+type Mapping = { id: number; found_name: string; tier_id: number; created_at: string };
+type Tier = { id: number; tier_name: string; monetary_value: number | null };
 
 /** Add tier_name / monetary_value to each mapping (LEFT JOIN tiers). */
 async function withTierInfo(mappings: Mapping[]) {
   const tierIds = [...new Set(mappings.map((m) => m.tier_id))];
   const tiers = tierIds.length
-    ? await prisma.tiers.findMany({
-        where: { id: { in: tierIds } },
-        select: { id: true, tier_name: true, monetary_value: true },
-      })
+    ? await query<Tier>(sql`SELECT id, tier_name, monetary_value FROM tiers WHERE id IN (${tierIds})`)
     : [];
   const tierById = new Map(tiers.map((t) => [t.id, t]));
 
@@ -35,12 +31,11 @@ export async function GET() {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
-    const mappings = await prisma.mapping_tier_name.findMany({
-      select: mappingSelect,
-      orderBy: { id: "desc" },
-    });
+    const mappings = await query<Mapping>(
+      sql`SELECT id, found_name, tier_id, created_at FROM mapping_tier_name ORDER BY id DESC`,
+    );
 
-    return NextResponse.json({ data: serialize(await withTierInfo(mappings)) });
+    return NextResponse.json({ data: await withTierInfo(mappings) });
   } catch (error) {
     console.error("[TierMapping GET] Error:", error);
     return NextResponse.json({ error: "Failed to fetch tier mappings" }, { status: 500 });
@@ -70,14 +65,10 @@ export async function POST(request: NextRequest) {
 
     // Verify the target tier exists and the found_name isn't mapped yet
     const [tier, duplicate] = await Promise.all([
-      prisma.tiers.findUnique({
-        where: { id: numTierId },
-        select: { id: true, tier_name: true, monetary_value: true },
-      }),
-      prisma.mapping_tier_name.findFirst({
-        where: { found_name: equalsIgnoreCase(name) },
-        select: { id: true },
-      }),
+      queryOne<Tier>(sql`SELECT id, tier_name, monetary_value FROM tiers WHERE id = ${numTierId}`),
+      queryOne(
+        sql`SELECT id FROM mapping_tier_name WHERE ${equalsIgnoreCase(sql`found_name`, name)} LIMIT 1`,
+      ),
     ]);
     if (!tier) {
       return NextResponse.json({ error: `Tier with id ${numTierId} not found` }, { status: 404 });
@@ -86,20 +77,22 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "A mapping for that found_name already exists" }, { status: 400 });
     }
 
-    const mapping = await createWithNextId(prisma.mapping_tier_name, (id) =>
-      prisma.mapping_tier_name.create({
-        data: { id, found_name: name, tier_id: numTierId, created_at: new Date() },
-        select: mappingSelect,
-      }),
+    const id = await insertWithNextId("mapping_tier_name", {
+      found_name: name,
+      tier_id: numTierId,
+      created_at: new Date(),
+    });
+    const mapping = await queryOne<Mapping>(
+      sql`SELECT id, found_name, tier_id, created_at FROM mapping_tier_name WHERE id = ${id}`,
     );
 
     return NextResponse.json(
       {
-        data: serialize({
+        data: {
           ...mapping,
           tier_name: tier.tier_name,
           monetary_value: tier.monetary_value,
-        }),
+        },
       },
       { status: 201 },
     );
@@ -123,9 +116,7 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "found_name query param is required" }, { status: 400 });
     }
 
-    await prisma.mapping_tier_name.deleteMany({
-      where: { found_name: equalsIgnoreCase(found_name.trim()) },
-    });
+    await deleteRows("mapping_tier_name", equalsIgnoreCase(sql`found_name`, found_name.trim()));
 
     return NextResponse.json({ success: true });
   } catch (error) {

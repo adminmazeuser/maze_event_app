@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { sponsors } from "@prisma/client";
-import { prisma, Prisma, createWithNextId, nextId, isUniqueViolation, serialize } from "@/lib/prisma";
+import { insertManyWithNextIds, insertWithNextId, query, queryOne, sql, updateRows } from "@/lib/kdlDb";
 import { getToken } from "@/lib/auth";
 import { runAgentWithUiTool, type AgentUiTool } from "@/lib/kamanAgent";
 import { AgentRunError, agentErrorFromException, agentErrorFromResult } from "@/lib/agentErrors";
@@ -111,30 +110,30 @@ GENERAL
 
 const INT4_MAX = 2147483647;
 
-type NewSponsor = Omit<Prisma.sponsorsCreateManyInput, "id">;
+/** A sponsors row as the lake returns it (`SELECT *`, so __kaman_id included). */
+type SponsorRow = {
+  id: number;
+  event_id: number;
+  name: string;
+  logo_url: string | null;
+  tier: string | null;
+  website_url: string | null;
+  changed: boolean | null;
+  [column: string]: unknown;
+};
 
-/** Sponsors are returned as full rows (old `SELECT *`), so keep the __kaman_id column name. */
-function sponsorsJson(rows: sponsors[]) {
-  return serialize(rows.map(({ kaman_id, ...rest }) => ({ ...rest, __kaman_id: kaman_id })));
-}
+type NewSponsor = {
+  event_id: number;
+  name: string;
+  logo_url: string | null;
+  tier: string | null;
+  website_url: string | null;
+  changed: boolean;
+  created_at: Date;
+  updated_at: Date;
+};
 
-/** Insert new sponsors with consecutive ids (MAX(id)+1…), retrying if another request took them. */
-async function insertSponsors(rows: NewSponsor[], attempts = 5): Promise<void> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      await prisma.$transaction(async (tx) => {
-        const firstId = await nextId(tx.sponsors);
-        await tx.sponsors.createMany({
-          data: rows.map((row, i) => ({ ...row, id: firstId + i })),
-        });
-      });
-      return;
-    } catch (error) {
-      if (attempt < attempts && isUniqueViolation(error)) continue;
-      throw error;
-    }
-  }
-}
+type SponsorUpdate = Partial<Pick<NewSponsor, "logo_url" | "tier" | "website_url" | "changed" | "updated_at">>;
 
 export async function POST(request: NextRequest) {
   try {
@@ -176,15 +175,16 @@ export async function POST(request: NextRequest) {
     // =====================================================
     const [event, existingSponsors, previousLog] = await Promise.all([
       validEventId
-        ? prisma.events.findUnique({
-            where: { id: eventId },
-            select: { name: true, sponsors_portal_link: true },
-          })
+        ? queryOne<{ name: string; sponsors_portal_link: string | null }>(
+            sql`SELECT name, sponsors_portal_link FROM events WHERE id = ${eventId}`,
+          )
         : null,
-      validEventId ? prisma.sponsors.findMany({ where: { event_id: eventId } }) : [],
+      validEventId
+        ? query<SponsorRow>(sql`SELECT * FROM sponsors WHERE event_id = ${eventId}`)
+        : ([] as SponsorRow[]),
       // Any earlier scrape log for this event? None = this is its first scrape
       validEventId
-        ? prisma.scrape_logs.findFirst({ where: { event_id: eventId }, select: { id: true } })
+        ? queryOne(sql`SELECT id FROM scrape_logs WHERE event_id = ${eventId} LIMIT 1`)
         : null,
     ]);
 
@@ -237,7 +237,7 @@ export async function POST(request: NextRequest) {
       await saveScrapeLog(eventId, now, false, "No sponsors found on page", 0);
 
       return NextResponse.json({
-        sponsors: sponsorsJson(existingSponsors),
+        sponsors: existingSponsors,
         changes: {
           added: 0,
           modified: 0,
@@ -255,7 +255,7 @@ export async function POST(request: NextRequest) {
 
     const toInsert: NewSponsor[] = [];
     // Updates and changed-flag resets, in scrape order
-    const updates: { name: string; id: number; reset: boolean; data: Prisma.sponsorsUpdateManyMutationInput }[] = [];
+    const updates: { name: string; id: number; reset: boolean; data: SponsorUpdate }[] = [];
     let unchangedCount = 0;
 
     for (const sp of extractedSponsors) {
@@ -317,7 +317,7 @@ export async function POST(request: NextRequest) {
     const [insertOk, updateOk] = await Promise.all([
       toInsert.length === 0
         ? true
-        : insertSponsors(toInsert).then(
+        : insertManyWithNextIds("sponsors", toInsert).then(
             () => true,
             (error: any) => {
               console.error(`[Scrape] Failed to insert new sponsors:`, error?.message);
@@ -326,16 +326,11 @@ export async function POST(request: NextRequest) {
           ),
       updates.length === 0
         ? true
-        : prisma
-            .$transaction(
-              updates.map((u) =>
-                prisma.sponsors.updateMany({
-                  where: { id: u.id, event_id: eventId },
-                  data: u.data,
-                }),
-              ),
-            )
-            .then(
+        : Promise.all(
+            updates.map((u) =>
+              updateRows("sponsors", u.data, sql`id = ${u.id} AND event_id = ${eventId}`),
+            ),
+          ).then(
               () => true,
               (error: any) => {
                 console.error(`[Scrape] Failed to update sponsors:`, error?.message);
@@ -401,10 +396,7 @@ export async function POST(request: NextRequest) {
     // =====================================================
     const [, updatedSponsors] = await Promise.all([
       saveScrapeLog(eventId, now, changesDetected, summary, extractedSponsors.length),
-      prisma.sponsors.findMany({
-        where: { event_id: eventId },
-        orderBy: { name: "asc" },
-      }),
+      query<SponsorRow>(sql`SELECT * FROM sponsors WHERE event_id = ${eventId} ORDER BY name ASC`),
     ]);
 
     console.log(`[Scrape] DONE | processed=${processedCount}`);
@@ -413,7 +405,7 @@ export async function POST(request: NextRequest) {
     // FINAL RESPONSE
     // =====================================================
     return NextResponse.json({
-      sponsors: sponsorsJson(updatedSponsors),
+      sponsors: updatedSponsors,
 
       changes: {
         added: addedCount,
@@ -451,19 +443,13 @@ async function saveScrapeLog(
   sponsorsFound: number,
 ) {
   try {
-    await createWithNextId(prisma.scrape_logs, (id) =>
-      prisma.scrape_logs.create({
-        data: {
-          id,
-          event_id: eventId,
-          scraped_at: scrapedAt,
-          changes_detected: changesDetected,
-          summary,
-          sponsors_found: sponsorsFound,
-        },
-        select: { id: true },
-      }),
-    );
+    await insertWithNextId("scrape_logs", {
+      event_id: eventId,
+      scraped_at: scrapedAt,
+      changes_detected: changesDetected,
+      summary,
+      sponsors_found: sponsorsFound,
+    });
   } catch (error: any) {
     console.error(`[Scrape] Failed to save scrape log:`, error?.message);
   }

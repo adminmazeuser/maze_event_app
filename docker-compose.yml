@@ -3,7 +3,7 @@ services:
     build: .
     ports:
       - "3960:3000"
-    # All settings (DATABASE_URL, KAMAN_*, SCRAPE_*, ...) come from .env on the server
+    # All settings (KAMAN_*, KDL_LAKEHOUSE, SCRAPE_*, ...) come from .env on the server
     env_file: .env
     environment:
       - NODE_ENV=production

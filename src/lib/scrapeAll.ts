@@ -10,9 +10,15 @@
  * includeEnded is set, events that have already ended. The nightly cron sets
  * includeEnded, so it scrapes every event that has a link; the "scrape all"
  * button keeps skipping ended events.
+ *
+ * Always skipped, includeEnded or not: past editions of a series (in a series
+ * and ended) and events whose sponsor link is an archived page
+ * (web.archive.org). Their sponsor list is that year's record for the trends;
+ * a re-scrape could only overwrite it with a newer page. They can still be
+ * scraped one at a time with the Scrape button.
  */
 
-import { prisma, serialize } from "./prisma";
+import { query, sql } from "./kdlDb";
 import { todayInEventTimezone } from "./eventStatus";
 
 export interface ScrapeSummary {
@@ -41,6 +47,11 @@ export interface ScrapeAllResult {
   };
 }
 
+/** A Wayback Machine copy (web.archive.org/web/…): a fixed past page. */
+function isArchivedPage(url: string): boolean {
+  return /^https?:\/\/(www\.)?web\.archive\.org\//i.test(url.trim());
+}
+
 /** Base URL this server can reach itself on (for the /api/scrape calls). */
 export function internalBaseUrl(): string {
   return (
@@ -63,15 +74,14 @@ export async function scrapeAllEvents(
 ): Promise<ScrapeAllResult> {
   console.log(`${logTag} === START ===`);
 
-  // end_date serialized as "YYYY-MM-DD", as before
-  const allEvents = serialize<
-    { id: number; name: string; end_date: string; sponsors_portal_link: string | null }[]
-  >(
-    await prisma.events.findMany({
-      select: { id: true, name: true, end_date: true, sponsors_portal_link: true },
-      orderBy: { id: "asc" },
-    }),
-  );
+  // end_date is "YYYY-MM-DD"
+  const allEvents = await query<{
+    id: number;
+    name: string;
+    end_date: string;
+    sponsors_portal_link: string | null;
+    series_id: number | null;
+  }>(sql`SELECT id, name, end_date, sponsors_portal_link, series_id FROM events ORDER BY id ASC`);
   console.log(`${logTag} Found ${allEvents.length} total events`);
 
   // Calendar date in EVENT_TIMEZONE (the server may run in UTC)
@@ -100,6 +110,28 @@ export async function scrapeAllEvents(
     }
 
     const endDate = new Date(`${endDateStr}T00:00:00Z`);
+
+    if (event.series_id != null && today > endDate) {
+      summaries.push({
+        eventId,
+        eventName,
+        status: "skipped",
+        reason: `Past edition (ended ${endDateStr}): its sponsor list is kept for the trends`,
+      });
+      totalSkipped++;
+      continue;
+    }
+
+    if (sponsorUrl && isArchivedPage(sponsorUrl)) {
+      summaries.push({
+        eventId,
+        eventName,
+        status: "skipped",
+        reason: "Sponsor link is an archived page: scrape it with the Scrape button if needed",
+      });
+      totalSkipped++;
+      continue;
+    }
 
     if (!options.includeEnded && today > endDate) {
       summaries.push({ eventId, eventName, status: "skipped", reason: `Event ended on ${endDateStr}` });

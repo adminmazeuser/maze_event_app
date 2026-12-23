@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma, createWithNextId } from "@/lib/prisma";
+import { insertWithNextId, query, queryOne, sql, updateRows } from "@/lib/kdlDb";
 import { getToken } from "@/lib/auth";
 
 /**
@@ -14,7 +14,7 @@ import { getToken } from "@/lib/auth";
  *   2. Reject if a mapping (source → target) already exists
  *   3. Insert row into sponsor_mappings
  *   4. Update target sponsor's mapped_sponsor_name to source's name
- *   (3 and 4 run in one transaction)
+ *   (no transactions: if 4 fails, the mapping from 3 is already saved)
  */
 export async function POST(request: NextRequest) {
   try {
@@ -46,16 +46,22 @@ export async function POST(request: NextRequest) {
 
     const sourceNum = Number(sourceId);
     const targetNum = Number(targetId);
+    if (!Number.isFinite(sourceNum) || !Number.isFinite(targetNum)) {
+      return NextResponse.json(
+        { error: "source_id and target_id must be numbers" },
+        { status: 400 },
+      );
+    }
 
     const [foundSponsors, exactDup] = await Promise.all([
-      prisma.sponsors.findMany({
-        where: { id: { in: [sourceNum, targetNum] } },
-        select: { id: true, name: true },
-      }),
-      prisma.sponsor_mappings.findFirst({
-        where: { received_sponsor_id: sourceNum, mapped_sponsor_id: targetNum },
-        select: { id: true },
-      }),
+      query<{ id: number; name: string }>(
+        sql`SELECT id, name FROM sponsors WHERE id IN (${[sourceNum, targetNum]})`,
+      ),
+      queryOne(sql`
+        SELECT id FROM sponsor_mappings
+        WHERE received_sponsor_id = ${sourceNum} AND mapped_sponsor_id = ${targetNum}
+        LIMIT 1
+      `),
     ]);
 
     const sourceSponsor = foundSponsors.find((s) => s.id === sourceNum);
@@ -84,29 +90,19 @@ export async function POST(request: NextRequest) {
 
     const now = new Date();
 
-    // Insert the mapping and update the target together, or neither.
-    // On an id collision the whole transaction rolls back and is retried.
-    const mappingId = await createWithNextId(prisma.sponsor_mappings, async (id) => {
-      await prisma.$transaction([
-        prisma.sponsor_mappings.create({
-          data: {
-            id,
-            received_name: sourceSponsor.name,
-            mapped_name: targetSponsor.name,
-            created_at: now,
-            updated_at: now,
-            received_sponsor_id: sourceNum,
-            mapped_sponsor_id: targetNum,
-          },
-          select: { id: true },
-        }),
-        prisma.sponsors.updateMany({
-          where: { id: targetNum },
-          data: { mapped_sponsor_name: sourceSponsor.name, updated_at: now },
-        }),
-      ]);
-      return id;
+    const mappingId = await insertWithNextId("sponsor_mappings", {
+      received_name: sourceSponsor.name,
+      mapped_name: targetSponsor.name,
+      created_at: now,
+      updated_at: now,
+      received_sponsor_id: sourceNum,
+      mapped_sponsor_id: targetNum,
     });
+    await updateRows(
+      "sponsors",
+      { mapped_sponsor_name: sourceSponsor.name, updated_at: now },
+      sql`id = ${targetNum}`,
+    );
 
     return NextResponse.json(
       {

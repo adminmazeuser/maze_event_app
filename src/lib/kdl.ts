@@ -809,7 +809,7 @@ export async function insertIntoKDL(
   schemaName: string = "main",
 ): Promise<boolean> {
   if (data.length === 0) return true;
-  const baseUrl = process.env.KAMAN_API_URL || "https://app32.kaman.ai";
+  const baseUrl = process.env.KAMAN_API_URL || "https://app.camaan.ai";
   console.log(
     `[KDL] insertIntoKDL: ${data.length} row(s) into ${schemaName}.${tableName} | lakehouse=${KDL_LAKEHOUSE} | baseUrl=${baseUrl} | token=${token ? token.substring(0, 8) + "..." : "none"}`,
   );
@@ -853,7 +853,7 @@ export async function upsertIntoKDL(
   whereClause: string,
   schemaName: string = "main",
 ): Promise<boolean> {
-  const baseUrl = process.env.KAMAN_API_URL || "https://app32.kaman.ai";
+  const baseUrl = process.env.KAMAN_API_URL || "https://app.camaan.ai";
   console.log(
     `[KDL] upsertIntoKDL: ${schemaName}.${tableName} WHERE ${whereClause} | baseUrl=${baseUrl}`,
   );

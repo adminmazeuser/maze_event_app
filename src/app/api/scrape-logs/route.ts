@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma, serialize } from "@/lib/prisma";
+import { query, sql } from "@/lib/kdlDb";
 import { getToken } from "@/lib/auth";
 
 const INT4_MAX = 2147483647;
@@ -34,25 +34,24 @@ export async function GET(request: NextRequest) {
       // A non-integer / out-of-range event_id matches no rows
       const where =
         eventIdNum === undefined
-          ? {}
+          ? sql``
           : Number.isInteger(eventIdNum) && Math.abs(eventIdNum) <= INT4_MAX
-            ? { event_id: eventIdNum }
-            : { id: { in: [] as number[] } };
+            ? sql`WHERE event_id = ${eventIdNum}`
+            : sql`WHERE FALSE`;
 
       const [rows, count] = await Promise.allSettled([
-        prisma.scrape_logs.findMany({
-          where,
-          orderBy: { scraped_at: "desc" },
-          take: limit,
-          skip: offset,
-        }),
-        prisma.scrape_logs.count({ where }),
+        query(sql`
+          SELECT * FROM scrape_logs
+          ${where}
+          ORDER BY scraped_at DESC
+          LIMIT ${limit} OFFSET ${offset}
+        `),
+        query<{ total: number }>(sql`SELECT COUNT(*) AS total FROM scrape_logs ${where}`),
       ]);
       if (rows.status === "rejected") throw rows.reason;
-      // Full rows (old `SELECT *`): keep the __kaman_id column name
-      data = serialize(rows.value.map(({ kaman_id, ...rest }) => ({ ...rest, __kaman_id: kaman_id })));
+      data = rows.value;
       if (count.status === "rejected") throw count.reason;
-      total = count.value;
+      total = Number(count.value[0]?.total ?? 0);
     } catch (queryError: any) {
       console.error("Scrape logs query failed:", queryError?.message);
     }

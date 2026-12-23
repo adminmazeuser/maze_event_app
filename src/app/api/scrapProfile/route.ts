@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma, isUniqueViolation, nextId } from "@/lib/prisma";
+import { insertRows, nextId, query, queryOne, sql, updateRows } from "@/lib/kdlDb";
 import { getToken } from "@/lib/auth";
 import { runAgentWithUiTool, type AgentUiTool } from "@/lib/kamanAgent";
 import { agentErrorFromException, agentErrorFromResult, AgentRunError } from "@/lib/agentErrors";
@@ -333,19 +333,20 @@ async function fetchExistingProfile(
 ): Promise<ExistingProfileRow | undefined> {
   if (!isIntId(sponsorId)) return undefined;
 
-  const rows = await prisma.sponsor_profile.findMany({
-    where: { sponsor_id: sponsorId },
-    select: {
-      id: true,
-      sponsor_id: true,
-      linkedin_url: true,
-      email: true,
-      contact_number: true,
-      website_url: true,
-      description: true,
-      sponsor_name: true,
-    },
-  });
+  const rows = await query<{
+    id: number;
+    sponsor_id: number;
+    linkedin_url: string | null;
+    email: string | null;
+    contact_number: string | null;
+    website_url: string | null;
+    description: string | null;
+    sponsor_name: string | null;
+  }>(sql`
+    SELECT id, sponsor_id, linkedin_url, email, contact_number, website_url, description, sponsor_name
+    FROM sponsor_profile
+    WHERE sponsor_id = ${sponsorId}
+  `);
 
   let best: ExistingProfileRow | undefined;
   let bestScore = -1;
@@ -377,10 +378,9 @@ async function fetchExistingProfile(
  */
 async function fetchSponsor(sponsorId: number): Promise<SponsorRow | null> {
   if (!isIntId(sponsorId)) return null;
-  return prisma.sponsors.findUnique({
-    where: { id: sponsorId },
-    select: { id: true, name: true, website_url: true },
-  });
+  return queryOne<SponsorRow>(
+    sql`SELECT id, name, website_url FROM sponsors WHERE id = ${sponsorId}`,
+  );
 }
 
 /**
@@ -391,7 +391,7 @@ async function allocateNextProfileId(): Promise<number | null> {
   let lastErr: unknown;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      return await nextId(prisma.sponsor_profile);
+      return await nextId("sponsor_profile");
     } catch (err) {
       lastErr = err;
       console.warn(
@@ -428,8 +428,8 @@ function profileColumns(fields: ProfileFields) {
 
 /**
  * INSERT a fresh sponsor_profile row. Caller MUST guarantee sponsor_id has
- * no existing row. Uses the id looked up before the agent call; if another
- * request took it meanwhile, retries with a fresh MAX(id)+1.
+ * no existing row. Uses the id looked up before the agent call, unless
+ * another request has taken it meanwhile (then a fresh MAX(id)+1).
  */
 async function insertSponsorProfile(
   profileId: number,
@@ -444,15 +444,9 @@ async function insertSponsorProfile(
       created_at: now,
       updated_at: now,
     };
-    let id = profileId;
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await prisma.sponsor_profile.create({ data: { id, ...data }, select: { id: true } });
-      } catch (error) {
-        if (attempt >= 5 || !isUniqueViolation(error)) throw error;
-        id = await nextId(prisma.sponsor_profile);
-      }
-    }
+    const taken = await queryOne(sql`SELECT id FROM sponsor_profile WHERE id = ${profileId}`);
+    const id = taken ? await nextId("sponsor_profile") : profileId;
+    await insertRows("sponsor_profile", [{ id, ...data }]);
   });
 }
 
@@ -466,10 +460,11 @@ async function updateSponsorProfile(
   now: Date,
 ): Promise<boolean> {
   return execWrite(`UPDATE sponsor_profile id=${rowId}`, () =>
-    prisma.sponsor_profile.updateMany({
-      where: { id: rowId },
-      data: { ...profileColumns(fields), updated_at: now },
-    }),
+    updateRows(
+      "sponsor_profile",
+      { ...profileColumns(fields), updated_at: now },
+      sql`id = ${rowId}`,
+    ),
   );
 }
 

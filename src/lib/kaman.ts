@@ -1,5 +1,4 @@
 import { KamanConnector } from '@yoctotta/kaman-connector';
-import { getPgPool, quoteIdent } from './db';
 
 let sharedConnector: KamanConnector | null = null;
 
@@ -20,7 +19,7 @@ export function getKamanClient(token?: string): KamanConnector {
   const baseUrl =
     rawBaseUrl && /^https?:\/\//i.test(rawBaseUrl)
       ? rawBaseUrl
-      : 'https://app32.kaman.ai';
+      : 'https://app.camaan.ai';
   const apiKey = process.env.KAMAN_API_KEY;
 
   if (token) {
@@ -90,7 +89,7 @@ const MIXED_CASE_RE = new RegExp(`(?<!["\\w])(${MIXED_CASE_COLUMNS.join('|')})(?
 function resolveBaseUrl(): string {
   const rawBaseUrl = process.env.KAMAN_API_URL;
   const baseUrl =
-    rawBaseUrl && /^https?:\/\//i.test(rawBaseUrl) ? rawBaseUrl : 'https://app32.kaman.ai';
+    rawBaseUrl && /^https?:\/\//i.test(rawBaseUrl) ? rawBaseUrl : 'https://app.camaan.ai';
   return baseUrl.replace(/\/$/, '');
 }
 
@@ -160,49 +159,29 @@ function tablePath(lakeName: string, schemaName: string | undefined, tableName: 
 
 // ============================================================================
 // WRITES
-// The lake tables are synced copies of the MAZEEVENT Postgres database
-// (sync=on, refresh=6h), so writing to the lake does not store anything.
-// Writes go straight to Postgres, then the lake copy is asked to re-sync.
+// query-sql is read-only; writes go through the lake's typed row endpoints
+// (POST / PATCH / DELETE .../tables/{table}/rows). App data access uses
+// src/lib/kdlDb.ts; these keep the older call shape for lib/kdl.ts.
 // ============================================================================
 
-function toPgValue(val: unknown): unknown {
+function toLakeValue(val: unknown): unknown {
   if (val === undefined) return null;
   if (val instanceof Date) return val.toISOString();
   return val;
 }
 
-function pgTable(schemaName: string | undefined, tableName: string): string {
-  return `${quoteIdent(resolveKdlSchema(schemaName))}.${quoteIdent(tableName)}`;
+function affectedCount(data: unknown): number {
+  if (typeof data === 'number') return data;
+  if (data && typeof data === 'object') {
+    for (const key of ['changed', 'deleted', 'count', 'rowsAffected', 'rows_affected', 'affected', 'updated']) {
+      const value = (data as Record<string, unknown>)[key];
+      if (typeof value === 'number') return value;
+    }
+  }
+  return 0;
 }
 
-// Coalesce re-sync requests per table so a burst of writes triggers one sync.
-const pendingSyncs = new Map<string, ReturnType<typeof setTimeout>>();
-const SYNC_DEBOUNCE_MS = 2000;
-
-export function requestLakeSync(
-  token: string | undefined,
-  lakeName: string,
-  schemaName: string | undefined,
-  tableName: string,
-): void {
-  const key = `${lakeName}/${resolveKdlSchema(schemaName)}/${tableName}`;
-  const existing = pendingSyncs.get(key);
-  if (existing) clearTimeout(existing);
-
-  pendingSyncs.set(
-    key,
-    setTimeout(() => {
-      pendingSyncs.delete(key);
-      kdlRequest(authFor(token), 'POST', `${tablePath(lakeName, schemaName, tableName)}/sync`)
-        .then((run) => console.log(`[KDL] Re-sync requested for ${key}:`, run))
-        .catch((error) =>
-          console.warn(`[KDL] Re-sync request failed for ${key}:`, error?.status, error?.message),
-        );
-    }, SYNC_DEBOUNCE_MS),
-  );
-}
-
-/** INSERT rows into Postgres. */
+/** INSERT rows into a lake table. */
 export async function kdlInsertRows(
   token: string | undefined,
   lakeName: string,
@@ -212,26 +191,15 @@ export async function kdlInsertRows(
 ): Promise<number> {
   if (rows.length === 0) return 0;
   const keys = Array.from(new Set(rows.flatMap((row) => Object.keys(row))));
-  const columns = keys.map((col) => quoteIdent(renameColumn(col)));
-
-  const params: unknown[] = [];
-  const valueGroups = rows.map((row) => {
-    const placeholders = keys.map((col) => {
-      params.push(toPgValue(row[col]));
-      return `$${params.length}`;
-    });
-    return `(${placeholders.join(', ')})`;
+  await kdlRequest(authFor(token), 'POST', `${tablePath(lakeName, schemaName, tableName)}/rows`, {
+    columns: keys.map(renameColumn),
+    rows: rows.map((row) => keys.map((col) => toLakeValue(row[col]))),
   });
-
-  const sql = `INSERT INTO ${pgTable(schemaName, tableName)} (${columns.join(', ')}) VALUES ${valueGroups.join(', ')}`;
-  const result = await getPgPool().query(sql, params);
-  console.log(`[PG] INSERT ${tableName}: ${result.rowCount} row(s)`);
-
-  requestLakeSync(token, lakeName, schemaName, tableName);
-  return result.rowCount ?? 0;
+  console.log(`[KDL] INSERT ${tableName}: ${rows.length} row(s)`);
+  return rows.length;
 }
 
-/** UPDATE rows in Postgres. Returns how many rows changed. */
+/** UPDATE rows in a lake table. Returns how many rows changed. */
 export async function kdlUpdateRows(
   token: string | undefined,
   lakeName: string,
@@ -244,21 +212,21 @@ export async function kdlUpdateRows(
   const entries = Object.entries(set).filter(([, val]) => val !== undefined);
   if (entries.length === 0) return 0;
 
-  const params: unknown[] = [];
-  const assignments = entries.map(([col, val]) => {
-    params.push(toPgValue(val));
-    return `${quoteIdent(renameColumn(col))} = $${params.length}`;
-  });
-
-  const sql = `UPDATE ${pgTable(schemaName, tableName)} SET ${assignments.join(', ')} WHERE ${rewriteKdlSql(where)}`;
-  const result = await getPgPool().query(sql, params);
-  console.log(`[PG] UPDATE ${tableName}: ${result.rowCount} row(s)`);
-
-  requestLakeSync(token, lakeName, schemaName, tableName);
-  return result.rowCount ?? 0;
+  const data = await kdlRequest(
+    authFor(token),
+    'PATCH',
+    `${tablePath(lakeName, schemaName, tableName)}/rows`,
+    {
+      set: Object.fromEntries(entries.map(([col, val]) => [renameColumn(col), toLakeValue(val)])),
+      where: rewriteKdlSql(where),
+    },
+  );
+  const count = affectedCount(data);
+  console.log(`[KDL] UPDATE ${tableName}: ${count} row(s)`);
+  return count;
 }
 
-/** DELETE rows from Postgres. Returns how many rows were deleted. */
+/** DELETE rows from a lake table. Returns how many rows were deleted. */
 export async function kdlDeleteRows(
   token: string | undefined,
   lakeName: string,
@@ -268,12 +236,15 @@ export async function kdlDeleteRows(
 ): Promise<number> {
   if (!where?.trim()) throw new Error('kdlDeleteRows: a WHERE clause is required');
 
-  const sql = `DELETE FROM ${pgTable(schemaName, tableName)} WHERE ${rewriteKdlSql(where)}`;
-  const result = await getPgPool().query(sql);
-  console.log(`[PG] DELETE ${tableName}: ${result.rowCount} row(s)`);
-
-  requestLakeSync(token, lakeName, schemaName, tableName);
-  return result.rowCount ?? 0;
+  const data = await kdlRequest(
+    authFor(token),
+    'DELETE',
+    `${tablePath(lakeName, schemaName, tableName)}/rows`,
+    { where: rewriteKdlSql(where) },
+  );
+  const count = affectedCount(data);
+  console.log(`[KDL] DELETE ${tableName}: ${count} row(s)`);
+  return count;
 }
 
 function patchKdl(connector: KamanConnector, _baseUrl: string, authorization: string): KamanConnector {

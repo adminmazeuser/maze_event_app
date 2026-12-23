@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma, serialize, Prisma } from "@/lib/prisma";
+import { Sql, empty, join, query, sql } from "@/lib/kdlDb";
 import { getToken, getCachedKamanUser } from "@/lib/auth";
 
 interface EventInfo {
   event_id: string | number | null;
   event_name: string | null;
   event_location: string | null;
-  event_start_date: Date | null;
-  event_end_date: Date | null;
+  event_start_date: string | null;
+  event_end_date: string | null;
   event_sponsors_portal_link: string | null;
   event_status: string | null;
   event_user_id?: number | null;
@@ -28,8 +28,8 @@ interface SponsorOutput {
   tier: string | null;
   merged_count: number;
   changed: boolean;
-  created_at: Date | null;
-  updated_at: Date | null;
+  created_at: string | null;
+  updated_at: string | null;
   events: EventInfo[];
 }
 
@@ -44,8 +44,8 @@ interface SponsorRow {
   contact_number: string | null;
   description: string | null;
   changed?: boolean | null;
-  created_at: Date | null;
-  updated_at: Date | null;
+  created_at: string | null;
+  updated_at: string | null;
   mapped_tier_name: string | null;
   merged_count: bigint | number | null;
 }
@@ -59,6 +59,68 @@ interface AliasRow {
 
 // How many levels of sponsor_mappings (alias of an alias of …) the admin view follows
 const MAX_ALIAS_DEPTH = 10;
+
+/**
+ * Every sponsor that maps into one of `rootIds`, directly or transitively
+ * (up to MAX_ALIAS_DEPTH levels; roots themselves are never aliases). A
+ * sponsor reachable from more than one root is kept once, at its shallowest
+ * depth. Sorted by depth, then alias id. The lake has no recursive SQL, so
+ * the mapping tree is walked here, breadth first.
+ */
+async function findAliases(rootIds: number[]): Promise<AliasRow[]> {
+  const mappings = await query<{ received_sponsor_id: number; mapped_sponsor_id: number }>(
+    sql`SELECT received_sponsor_id, mapped_sponsor_id FROM sponsor_mappings`,
+  );
+  if (mappings.length === 0) return [];
+
+  const childrenOf = new Map<number, number[]>();
+  for (const m of mappings) {
+    const list = childrenOf.get(m.mapped_sponsor_id) ?? [];
+    list.push(m.received_sponsor_id);
+    childrenOf.set(m.mapped_sponsor_id, list);
+  }
+
+  const roots = new Set(rootIds);
+  // alias id → where it was first reached (shallowest depth wins)
+  const best = new Map<number, { root_id: number; depth: number }>();
+  for (const rootId of rootIds) {
+    const seen = new Set<number>([rootId]);
+    let level = [rootId];
+    for (let depth = 1; depth <= MAX_ALIAS_DEPTH && level.length > 0; depth++) {
+      const next: number[] = [];
+      for (const parent of level) {
+        for (const child of childrenOf.get(parent) ?? []) {
+          if (seen.has(child) || roots.has(child)) continue;
+          seen.add(child);
+          next.push(child);
+          const current = best.get(child);
+          if (!current || depth < current.depth) best.set(child, { root_id: rootId, depth });
+        }
+      }
+      level = next;
+    }
+  }
+  if (best.size === 0) return [];
+
+  // Aliases must still exist as sponsors (as the old INNER JOIN required)
+  const aliasSponsors = await query<{ id: number; name: string | null; event_id: number | null }>(
+    sql`SELECT id, name, event_id FROM sponsors WHERE id IN (${[...best.keys()]})`,
+  );
+  const sponsorById = new Map(aliasSponsors.map((s) => [s.id, s]));
+
+  return [...best.entries()]
+    .filter(([aliasId]) => sponsorById.has(aliasId))
+    .sort(([a, x], [b, y]) => x.depth - y.depth || a - b)
+    .map(([aliasId, { root_id }]) => {
+      const alias = sponsorById.get(aliasId)!;
+      return {
+        root_id,
+        alias_id: aliasId,
+        alias_name: alias.name ?? null,
+        alias_event_id: alias.event_id ?? null,
+      };
+    });
+}
 
 function toSponsorOutput(row: SponsorRow, events: EventInfo[]): SponsorOutput {
   return {
@@ -119,13 +181,17 @@ export async function GET(request: NextRequest) {
     const effectiveRole = "admin" as const;
 
     // Extra filters, applied to the canonical sponsor's own fields
-    const filters: Prisma.Sql[] = [];
-    if (eventId) filters.push(Prisma.sql`s.event_id = ${eventId}::int`);
-    if (tier) filters.push(Prisma.sql`s.tier = ${tier}`);
-    if (changed === "true") filters.push(Prisma.sql`s.changed = true`);
-    if (changed === "false") filters.push(Prisma.sql`s.changed = false`);
+    if (!(limit >= 0) || !(offset >= 0) || (eventId && !Number.isInteger(Number(eventId)))) {
+      return NextResponse.json({ error: "Failed to query sponsors" }, { status: 500 });
+    }
+
+    const filters: Sql[] = [];
+    if (eventId) filters.push(sql`s.event_id = ${Number(eventId)}`);
+    if (tier) filters.push(sql`s.tier = ${tier}`);
+    if (changed === "true") filters.push(sql`s.changed = true`);
+    if (changed === "false") filters.push(sql`s.changed = false`);
     if (name && name.trim()) {
-      filters.push(Prisma.sql`LOWER(s.name) LIKE LOWER(${`%${name.trim()}%`})`);
+      filters.push(sql`LOWER(s.name) LIKE LOWER(${`%${name.trim()}%`})`);
     }
     if (names && names.trim()) {
       const nameList = names
@@ -134,43 +200,40 @@ export async function GET(request: NextRequest) {
         .filter(Boolean)
         .map((n) => n.toLowerCase());
       if (nameList.length > 0) {
-        filters.push(Prisma.sql`LOWER(s.name) IN (${Prisma.join(nameList)})`);
+        filters.push(sql`LOWER(s.name) IN (${nameList})`);
       }
     }
-    const extraWhere =
-      filters.length > 0
-        ? Prisma.sql`AND ${Prisma.join(filters, " AND ")}`
-        : Prisma.empty;
+    const extraWhere = filters.length > 0 ? sql`AND ${join(filters, " AND ")}` : empty;
 
     const data: SponsorOutput[] = [];
     let total = 0;
 
     // Latest sponsor_profile row per sponsor
-    const latestProfile = Prisma.sql`
+    const latestProfile = sql`
       SELECT sponsor_id, linkedin_url AS linkdin_url, email, website_url, contact_number, description,
              ROW_NUMBER() OVER (
                PARTITION BY sponsor_id
                ORDER BY updated_at DESC, id DESC
              ) AS rn
-      FROM public.sponsor_profile
+      FROM sponsor_profile
     `;
 
-    const mergedCount = Prisma.sql`
+    const mergedCount = sql`
       COALESCE((
-        SELECT COUNT(*) FROM public.sponsor_mappings sm
+        SELECT COUNT(*) FROM sponsor_mappings sm
         WHERE sm.mapped_sponsor_id = s.id
       ), 0) AS merged_count
     `;
 
     try {
       // Canonical sponsors only: exclude any sponsor that is someone else's alias
-      const isCanonical = Prisma.sql`NOT EXISTS (
-        SELECT 1 FROM public.sponsor_mappings sm
+      const isCanonical = sql`NOT EXISTS (
+        SELECT 1 FROM sponsor_mappings sm
         WHERE sm.received_sponsor_id = s.id
       )`;
 
       const [sponsorRows, countRows] = await Promise.all([
-        prisma.$queryRaw<SponsorRow[]>`
+        query<SponsorRow>(sql`
           SELECT
             s.id,
             s.event_id,
@@ -186,68 +249,26 @@ export async function GET(request: NextRequest) {
             s.updated_at,
             COALESCE(t.tier_name, s.tier) AS mapped_tier_name,
             ${mergedCount}
-          FROM public.sponsors s
-          LEFT JOIN public.mapping_tier_name mtn ON s.tier = mtn.found_name
-          LEFT JOIN public.tiers t ON t.id = mtn.tier_id
+          FROM sponsors s
+          LEFT JOIN mapping_tier_name mtn ON s.tier = mtn.found_name
+          LEFT JOIN tiers t ON t.id = mtn.tier_id
           LEFT JOIN (${latestProfile}) sp ON sp.sponsor_id = s.id AND sp.rn = 1
           WHERE ${isCanonical}
           ${extraWhere}
           ORDER BY s.created_at DESC, s.id DESC
           LIMIT ${limit} OFFSET ${offset}
-        `,
-        prisma.$queryRaw<{ total: bigint }[]>`
+        `),
+        query<{ total: number }>(sql`
           SELECT COUNT(*) AS total
-          FROM public.sponsors s
+          FROM sponsors s
           WHERE ${isCanonical}
           ${extraWhere}
-        `,
+        `),
       ]);
       total = Number(countRows[0]?.total ?? 0);
 
       if (sponsorRows.length > 0) {
-        /**
-         * Walk down the mapping tree from every canonical sponsor on this
-         * page in one recursive query: every sponsor that maps into it,
-         * directly or transitively (up to MAX_ALIAS_DEPTH levels, cycles
-         * cut by the path check). A sponsor reachable from more than one
-         * place is kept once, at its shallowest depth (= BFS first visit).
-         */
-        const rootIds = sponsorRows.map((r) => r.id);
-        const aliasRows = await prisma.$queryRaw<AliasRow[]>`
-          WITH RECURSIVE tree AS (
-            SELECT sm.mapped_sponsor_id AS root_id,
-                   sm.received_sponsor_id AS alias_id,
-                   ms.name AS alias_name,
-                   ms.event_id AS alias_event_id,
-                   1 AS depth,
-                   ARRAY[sm.mapped_sponsor_id, sm.received_sponsor_id] AS path
-            FROM public.sponsor_mappings sm
-            INNER JOIN public.sponsors ms ON ms.id = sm.received_sponsor_id
-            WHERE sm.mapped_sponsor_id IN (${Prisma.join(rootIds)})
-              AND sm.received_sponsor_id NOT IN (${Prisma.join(rootIds)})
-            UNION ALL
-            SELECT t.root_id,
-                   sm.received_sponsor_id,
-                   ms.name,
-                   ms.event_id,
-                   t.depth + 1,
-                   t.path || sm.received_sponsor_id
-            FROM tree t
-            INNER JOIN public.sponsor_mappings sm ON sm.mapped_sponsor_id = t.alias_id
-            INNER JOIN public.sponsors ms ON ms.id = sm.received_sponsor_id
-            WHERE t.depth < ${MAX_ALIAS_DEPTH}
-              AND sm.received_sponsor_id <> ALL (t.path)
-              AND sm.received_sponsor_id NOT IN (${Prisma.join(rootIds)})
-          ),
-          first_visit AS (
-            SELECT DISTINCT ON (alias_id) root_id, alias_id, alias_name, alias_event_id, depth
-            FROM tree
-            ORDER BY alias_id, depth
-          )
-          SELECT root_id, alias_id, alias_name, alias_event_id
-          FROM first_visit
-          ORDER BY depth, alias_id
-        `;
+        const aliasRows = await findAliases(sponsorRows.map((r) => r.id));
 
         const aliasesByCanonical = new Map<number, AliasRow[]>();
         for (const alias of aliasRows) {
@@ -267,18 +288,19 @@ export async function GET(request: NextRequest) {
 
         const events =
           eventIdSet.size > 0
-            ? await prisma.events.findMany({
-                where: { id: { in: Array.from(eventIdSet) } },
-                select: {
-                  id: true,
-                  name: true,
-                  location: true,
-                  start_date: true,
-                  end_date: true,
-                  sponsors_portal_link: true,
-                  status: true,
-                },
-              })
+            ? await query<{
+                id: number;
+                name: string;
+                location: string | null;
+                start_date: string;
+                end_date: string;
+                sponsors_portal_link: string | null;
+                status: string;
+              }>(sql`
+                SELECT id, name, location, start_date, end_date, sponsors_portal_link, status
+                FROM events
+                WHERE id IN (${Array.from(eventIdSet)})
+              `)
             : [];
         const eventsById = new Map(events.map((e) => [e.id, e]));
 
@@ -323,7 +345,7 @@ export async function GET(request: NextRequest) {
     }
 
     return NextResponse.json({
-      data: serialize(data),
+      data,
       pagination: { page, limit, total },
       meta: { effectiveRole, userId: user?.id },
     });

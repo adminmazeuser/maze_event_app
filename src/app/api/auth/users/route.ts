@@ -4,7 +4,7 @@ import {
   NextResponse,
 } from "next/server";
 
-import { prisma } from "@/lib/prisma";
+import { query, sql, userIdValue } from "@/lib/kdlDb";
 
 interface Subscriber {
   id: string | number;
@@ -112,7 +112,7 @@ export async function GET(
     // FETCH USERS FROM API
     // =====================================================
     const response = await axios.get(
-      "https://app32.kaman.ai/api/v1/admin/users",
+      "https://app.camaan.ai/api/v1/admin/users",
       {
         params: searchQuery
           ? {
@@ -190,23 +190,22 @@ export async function GET(
       );
 
     // =====================================================
-    // FETCH EVENT COUNTS
-    // Read from Postgres: the Kaman lake copy of user_events is stale
-    // (it has none of the current users' subscriptions).
+    // FETCH EVENT COUNTS (subscriptions per user)
     // =====================================================
     const eventCountMap =
       new Map<string, number>();
 
     try {
       if (userIds.length > 0) {
-        const counts = await prisma.user_events.groupBy({
-          by: ["user_id"],
-          where: { user_id: { in: userIds.map((id) => String(id)) } },
-          _count: { _all: true },
-        });
+        const counts = await query<{ user_id: string | number; count: number }>(sql`
+          SELECT user_id, COUNT(*) AS count
+          FROM user_events
+          WHERE user_id IN (${userIds.map(userIdValue)})
+          GROUP BY user_id
+        `);
 
-        counts.forEach((row:any) => {
-          eventCountMap.set(row.user_id, row._count._all);
+        counts.forEach((row) => {
+          eventCountMap.set(String(row.user_id), Number(row.count));
         });
       }
     } catch (error) {
